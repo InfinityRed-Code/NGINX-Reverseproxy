@@ -11,6 +11,7 @@
 #   4. Rollback, Quarantaene fuer defekte Hosts, Offline-Sperre, Backup
 #   5. Container-Neustart: tmpfs leer, Zustand kommt vollstaendig aus der DB
 #   6. Erneuerung (cert renew) laedt das neue Zertifikat in nginx
+#   7. WebUI (CSP, Cross-Site-Schutz) und Monitoring: Zugriffe, WAF-Treffer, stub_status
 set -euo pipefail
 export MSYS_NO_PATHCONV=1
 
@@ -102,7 +103,7 @@ start_nrp() {
     -e NRP_API_LISTEN=0.0.0.0:8443 -e "NRP_API_SANS=$NRP_IP,nrp.e2e.test" \
     -e NRP_WIREGUARD_ENABLED=false \
     -e NRP_ACME_DIRECTORY=https://pebble:14000/dir -e NRP_ACME_CA_FILE=/etc/nrp-e2e/pebble-ca.pem \
-    -e NRP_METRICS_LISTEN=0.0.0.0:9100 \
+    -e NRP_METRICS_LISTEN=0.0.0.0:9100 -e NRP_UI_ENABLED=true \
     "$IMAGE" >/dev/null
   for i in $(seq 1 40); do
     if nrp health >/dev/null 2>&1; then return 0; fi
@@ -198,6 +199,34 @@ contains "$(api admin "$API/audit?actor=e2e-admin&limit=5")" '"action":"host.upd
 contains "$(api admin "$API/audit?actor=e2e-viewer&limit=5")" '"result":"denied"' "verweigerter Zugriff steht nicht im Audit-Log"
 contains "$(docker logs "$NRP" 2>&1 | grep '"msg":"audit"' | tail -200)" '"action":"host.update"' "Audit-Export nach stdout fehlt"
 nrp client revoke e2e-viewer >/dev/null
+
+step "WebUI und Monitoring (syslog von nginx, Coraza-Audit-Log, stub_status)"
+ui="$(api admin -sD - "https://nrp.e2e.test:8443/ui/")"
+grep -qi "content-security-policy: default-src 'self'" <<<"$ui" || fail "CSP-Header des WebUI fehlt
+$ui"
+contains "$ui" 'src="main.js"' "WebUI-Startseite wird nicht ausgeliefert"
+expect "Cross-Site-Anfrage mit Client-Zertifikat" 403 \
+  "$(api admin -o /dev/null -w '%{http_code}' -X POST -H 'Origin: https://evil.example' "$API/render/reconcile")"
+for i in $(seq 1 5); do https app.e2e.test -o /dev/null https://app.e2e.test/monitor-probe; done
+for i in $(seq 1 30); do
+  m="$(api admin "$API/monitor/hosts/app.e2e.test")"
+  grep -q '"total":[1-9]' <<<"$m" && grep -q '"source":"waf"' <<<"$m" && break
+  sleep 1
+done
+contains "$m" '"total":[1-9]' "Zugriffe von nginx kommen nicht im Monitoring an"
+contains "$m" '"source":"waf"' "WAF-Treffer aus dem Coraza-Audit-Log wurden dem Host nicht zugeordnet"
+contains "$m" '"403":[1-9]' "blockierte Anfragen (403) fehlen in den Statuscodes"
+for i in $(seq 1 15); do
+  ov="$(api admin "$API/monitor")"
+  grep -q '"nginx":{' <<<"$ov" && break
+  sleep 1
+done
+contains "$ov" '"nginx":{' "stub_status von nginx wird nicht abgefragt"
+contains "$ov" '"dropped":0' "nginx-Meldungen konnten nicht gelesen werden"
+contains "$ov" '"system":{' "CPU und Arbeitsspeicher werden nicht gemessen"
+live="$( { api admin -sN --max-time 5 "$API/monitor/hosts/app.e2e.test/live" || true; } &
+  sleep 1.5; https app.e2e.test -o /dev/null https://app.e2e.test/live-probe; wait )"
+contains "$live" '"path":"/live-probe"' "Live-Log liefert neue Zugriffe nicht"
 expect "widerrufener Client" 401 "$(api viewer -o /dev/null -w '%{http_code}' "$API/hosts")"
 contains "$(kurl "http://$NRP_IP:9100/metrics")" 'nrp_certificate_not_after_seconds{fqdn="app.e2e.test"}' "Metriken"
 

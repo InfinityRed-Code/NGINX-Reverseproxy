@@ -9,3 +9,7 @@ generate:
   # "go generate && git diff --exit-code" in CI instabil.
 output-options:
   skip-prune: true
+compatibility:
+  # Enum-Konstanten immer mit Typ-Praefix (HostStatusActive, WafModeOn): gleiche
+  # Werte in mehreren Enums fuehren sonst zu wechselnden Namen.
+  always-prefix-enum-values: true

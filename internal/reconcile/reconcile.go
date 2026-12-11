@@ -324,6 +324,10 @@ func (r *Reconciler) renderInput(s snapshot, certs map[string]hostCert) render.I
 			CorazaAuditLog: r.cfg.LogDir + "/coraza/audit.log",
 		},
 	}
+	if r.cfg.MonitorEnabled {
+		in.Monitor = &render.Monitor{Socket: r.cfg.MonitorSocket(), StatusSocket: r.cfg.NginxStatusSocket(),
+			ErrorLog: r.cfg.LogDir + "/nginx/error.log"}
+	}
 	if b, err := os.ReadFile(filepath.Join(r.cfg.CRSDir, "crs-setup.conf.example")); err == nil {
 		in.CRSSetup = string(b)
 	}

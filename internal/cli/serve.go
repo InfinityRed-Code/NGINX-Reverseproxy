@@ -23,6 +23,7 @@ import (
 	"github.com/SoftENGINE-IT/NGINX-Reverseproxy/internal/audit"
 	"github.com/SoftENGINE-IT/NGINX-Reverseproxy/internal/auth"
 	"github.com/SoftENGINE-IT/NGINX-Reverseproxy/internal/jobs"
+	"github.com/SoftENGINE-IT/NGINX-Reverseproxy/internal/monitor"
 	"github.com/SoftENGINE-IT/NGINX-Reverseproxy/internal/nginx"
 	"github.com/SoftENGINE-IT/NGINX-Reverseproxy/internal/reconcile"
 	"github.com/SoftENGINE-IT/NGINX-Reverseproxy/internal/secrets"
@@ -157,8 +158,12 @@ func (a *app) serve(parent context.Context) error {
 	runner.Handle(jobs.CertRenew, certs.HandleIssue)
 	runner.Handle(jobs.CertRevoke, certs.HandleRevoke)
 
+	var mon *monitor.Monitor
+	if cfg.MonitorEnabled {
+		mon = monitor.New()
+	}
 	srv := server.New(server.Deps{Cfg: cfg, Store: c.store, Box: c.box, Reconciler: rec, Nginx: c.ngx, WG: wg,
-		JobNotify: runner.Notify, Version: a.version, Mode: server.ModeService, Log: log})
+		JobNotify: runner.Notify, Monitor: mon, Version: a.version, Mode: server.ModeService, Log: log})
 
 	errCh := make(chan error, 8)
 	run := func(name string, fn func() error) {
@@ -173,6 +178,12 @@ func (a *app) serve(parent context.Context) error {
 	bg(rec.Run)
 	bg(runner.Run)
 	bg(certs.Run)
+	if mon != nil {
+		bg(func(ctx context.Context) {
+			mon.Run(ctx, monitor.Paths{Socket: cfg.MonitorSocket(), StatusSocket: cfg.NginxStatusSocket(),
+				WAFLog: cfg.LogDir + "/coraza/audit.log", System: monitor.SystemPaths{Proc: "/proc", Cgroup: "/sys/fs/cgroup"}}, log)
+		})
+	}
 	run("socket", func() error { return srv.ServeUnix(ctx, cfg.SocketPath()) })
 	run("api", func() error { return srv.ServeMTLS(ctx, cfg.APIListen, ca, serverCert) })
 	if cfg.TokensEnabled {
@@ -198,7 +209,8 @@ func (a *app) serve(parent context.Context) error {
 
 	rec.Trigger() // tmpfs ist nach einem Neustart leer: immer aus der DB rendern
 	log.Info("nrpd gestartet", "version", a.version, "api", cfg.APIListen, "socket", cfg.SocketPath(),
-		"wireguard", cfg.WireGuardEnabled, "acme", cfg.ACMEDirectory, "key_id", c.box.KeyID())
+		"wireguard", cfg.WireGuardEnabled, "acme", cfg.ACMEDirectory, "ui", cfg.UIEnabled, "monitor", cfg.MonitorEnabled,
+		"key_id", c.box.KeyID())
 	select {
 	case <-ctx.Done():
 		log.Info("nrpd wird beendet")

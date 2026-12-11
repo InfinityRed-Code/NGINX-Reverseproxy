@@ -18,6 +18,7 @@ tags:
   - {name: waf}
   - {name: system}
   - {name: access}
+  - {name: monitor}
 
 paths:
   /hosts:
@@ -172,6 +173,14 @@ paths:
       responses:
         '201': {description: Angelegt, content: {application/json: {schema: {$ref: '#/components/schemas/DnsProvider'}}}}
         default: {$ref: '#/components/responses/Problem'}
+  /dns-provider-kinds:
+    get:
+      operationId: listDnsProviderKinds
+      description: Unterstuetzte DNS-Provider und ihre Felder (fuer Formulare).
+      tags: [dns]
+      responses:
+        '200': {description: OK, content: {application/json: {schema: {$ref: '#/components/schemas/DnsProviderKindList'}}}}
+        default: {$ref: '#/components/responses/Problem'}
   /dns-providers/{name}:
     parameters: [{$ref: '#/components/parameters/Name'}]
     get:
@@ -318,6 +327,47 @@ paths:
         '200': {description: OK, content: {application/json: {schema: {$ref: '#/components/schemas/Status'}}}}
         default: {$ref: '#/components/responses/Problem'}
 
+  /me:
+    get:
+      operationId: getMe
+      description: Identitaet und Rolle der Anfrage.
+      tags: [system]
+      responses:
+        '200': {description: OK, content: {application/json: {schema: {$ref: '#/components/schemas/Me'}}}}
+        default: {$ref: '#/components/responses/Problem'}
+  /monitor:
+    get:
+      operationId: getMonitor
+      description: |
+        Kennzahlen aller Hosts (letzte Minute, 5 und 60 Minuten), aktive Verbindungen
+        von nginx und Fehlerlog-Eintraege ohne Host. Nur im Speicher von nrpd; nach
+        einem Neustart beginnt die Erfassung neu. "_" sammelt unbekannte Namen.
+      tags: [monitor]
+      responses:
+        '200': {description: OK, content: {application/json: {schema: {$ref: '#/components/schemas/MonitorOverview'}}}}
+        default: {$ref: '#/components/responses/Problem'}
+  /monitor/hosts/{fqdn}:
+    parameters: [{$ref: '#/components/parameters/Fqdn'}]
+    get:
+      operationId: getHostMonitor
+      description: Zeitreihen (60 Minuten, 24 Stunden), Statuscodes, Latenz und letzte Fehler eines Hosts.
+      tags: [monitor]
+      responses:
+        '200': {description: OK, content: {application/json: {schema: {$ref: '#/components/schemas/HostMonitor'}}}}
+        default: {$ref: '#/components/responses/Problem'}
+  /monitor/hosts/{fqdn}/live:
+    parameters: [{$ref: '#/components/parameters/Fqdn'}]
+    get:
+      operationId: getHostMonitorLive
+      description: |
+        Live-Ansicht als Server-Sent Events: jede neue Zeile (Zugriff, nginx-Fehler,
+        WAF-Treffer) des Hosts als "data:" mit einem MonitorLogLine-Objekt. Alle 15 s
+        ein Kommentar als Lebenszeichen. Nur was ab dem Verbindungsaufbau passiert;
+        verworfene Zeilen (zu langsamer Empfaenger) meldet ein Ereignis "lost".
+      tags: [monitor]
+      responses:
+        '200': {description: Ereignisstrom, content: {text/event-stream: {schema: {type: string}}}}
+        default: {$ref: '#/components/responses/Problem'}
   /render/current:
     get:
       operationId: getRenderCurrent
@@ -658,6 +708,186 @@ components:
         version: {type: integer, format: int64}
         created_at: {type: string, format: date-time}
         updated_at: {type: string, format: date-time}
+    DnsProviderField:
+      type: object
+      required: [name, secret, required]
+      properties:
+        name: {type: string}
+        secret: {type: boolean}
+        required: {type: boolean}
+        enum: {type: array, items: {type: string}}
+        default: {type: string}
+        description: {type: string}
+    DnsProviderKindInfo:
+      type: object
+      required: [name, title, fields]
+      properties:
+        name: {$ref: '#/components/schemas/DnsProviderKind'}
+        title: {type: string}
+        fields: {type: array, items: {$ref: '#/components/schemas/DnsProviderField'}}
+    DnsProviderKindList:
+      type: object
+      required: [items]
+      properties:
+        items: {type: array, items: {$ref: '#/components/schemas/DnsProviderKindInfo'}}
+    Me:
+      type: object
+      required: [type, id, name, role]
+      properties:
+        type: {type: string, description: 'mtls, token, local oder offline'}
+        id: {type: string}
+        name: {type: string, description: Anzeigename (bei Tokens der Token-Name)}
+        role: {$ref: '#/components/schemas/Role'}
+    Counts: {type: object, additionalProperties: {type: integer, format: int64}}
+    MonitorWindow:
+      type: object
+      required: [requests, status, codes, avg_ms, p50_ms, p95_ms, p99_ms, bytes, waf, waf_blocked, errors]
+      properties:
+        requests: {type: integer, format: int64}
+        status: {allOf: [{$ref: '#/components/schemas/Counts'}], description: 'Anfragen je Statusklasse (1xx bis 5xx)'}
+        codes: {allOf: [{$ref: '#/components/schemas/Counts'}], description: Anfragen je Statuscode}
+        avg_ms: {type: number}
+        p50_ms: {type: number, description: Aus Latenz-Eimern geschaetzt}
+        p95_ms: {type: number}
+        p99_ms: {type: number}
+        bytes: {type: integer, format: int64}
+        waf: {type: integer, format: int64, description: WAF-Treffer}
+        waf_blocked: {type: integer, format: int64}
+        errors: {type: integer, format: int64, description: Eintraege im nginx-Fehlerlog}
+    MonitorBucket:
+      type: object
+      required: [t, requests, status, avg_ms, p95_ms, bytes, waf, errors]
+      properties:
+        t: {type: string, format: date-time, description: Beginn des Abschnitts}
+        requests: {type: integer, format: int64}
+        status: {$ref: '#/components/schemas/Counts'}
+        avg_ms: {type: number}
+        p95_ms: {type: number}
+        bytes: {type: integer, format: int64}
+        waf: {type: integer, format: int64}
+        errors: {type: integer, format: int64}
+    MonitorEvent:
+      type: object
+      required: [time, source, message]
+      properties:
+        time: {type: string, format: date-time}
+        source: {type: string, enum: [access, error, waf]}
+        level: {type: string, description: 'Fehlerlog: error, warn, ...; WAF: blocked oder detected'}
+        status: {type: integer}
+        method: {type: string}
+        path: {type: string}
+        client: {type: string}
+        message: {type: string}
+    MonitorTrend:
+      type: object
+      description: Letzte 60 Minuten, je Minute ein Wert, aelteste zuerst
+      required: [requests, client_errors, server_errors]
+      properties:
+        requests: {type: array, items: {type: integer, format: int64}}
+        client_errors: {type: array, items: {type: integer, format: int64}, description: 4xx}
+        server_errors: {type: array, items: {type: integer, format: int64}, description: 5xx}
+    HostMonitorSummary:
+      type: object
+      required: [fqdn, known, total, in_flight, last_1m, last_5m, last_60m, trend]
+      properties:
+        fqdn: {type: string, description: '"_" = unbekannte Namen (Catch-All)'}
+        known: {type: boolean, description: Host ist konfiguriert}
+        total: {type: integer, format: int64, description: Anfragen seit Start der Erfassung}
+        last_request_at: {type: string, format: date-time, nullable: true}
+        in_flight: {type: number, description: 'Geschaetzte gleichzeitige Anfragen (Summe der Dauer / Zeitraum, 5 min)'}
+        last_1m: {$ref: '#/components/schemas/MonitorWindow'}
+        last_5m: {$ref: '#/components/schemas/MonitorWindow'}
+        last_60m: {$ref: '#/components/schemas/MonitorWindow'}
+        trend: {$ref: '#/components/schemas/MonitorTrend'}
+    HostMonitor:
+      type: object
+      required: [fqdn, known, total, in_flight, last_1m, last_5m, last_60m, last_24h, minutes, fives, events]
+      properties:
+        fqdn: {type: string}
+        known: {type: boolean}
+        total: {type: integer, format: int64}
+        last_request_at: {type: string, format: date-time, nullable: true}
+        in_flight: {type: number}
+        last_1m: {$ref: '#/components/schemas/MonitorWindow'}
+        last_5m: {$ref: '#/components/schemas/MonitorWindow'}
+        last_60m: {$ref: '#/components/schemas/MonitorWindow'}
+        last_24h: {$ref: '#/components/schemas/MonitorWindow'}
+        minutes: {type: array, items: {$ref: '#/components/schemas/MonitorBucket'}, description: 60 Minuten, aelteste zuerst}
+        fives: {type: array, items: {$ref: '#/components/schemas/MonitorBucket'}, description: 24 Stunden in 5-Minuten-Schritten}
+        events: {type: array, items: {$ref: '#/components/schemas/MonitorEvent'}, description: Letzte Fehler und WAF-Treffer, neueste zuerst}
+    NginxStatus:
+      type: object
+      required: [time, active, reading, writing, waiting, accepts, handled, requests]
+      properties:
+        time: {type: string, format: date-time}
+        active: {type: integer, format: int64}
+        reading: {type: integer, format: int64}
+        writing: {type: integer, format: int64}
+        waiting: {type: integer, format: int64}
+        accepts: {type: integer, format: int64}
+        handled: {type: integer, format: int64}
+        requests: {type: integer, format: int64}
+    ConnSample:
+      type: object
+      required: [t, active, reading, writing, waiting]
+      properties:
+        t: {type: string, format: date-time}
+        active: {type: integer, format: int64}
+        reading: {type: integer, format: int64}
+        writing: {type: integer, format: int64}
+        waiting: {type: integer, format: int64}
+    SystemStatus:
+      type: object
+      description: Host-Werte aus /proc (Docker-Host bzw. Docker-Desktop-VM), Container-Werte aus der cgroup v2 von nrp
+      required: [time, cpus, cpu_percent, load1, load5, load15, mem_total, mem_used]
+      properties:
+        time: {type: string, format: date-time}
+        cpus: {type: integer}
+        cpu_percent: {type: number, format: double}
+        load1: {type: number, format: double}
+        load5: {type: number, format: double}
+        load15: {type: number, format: double}
+        mem_total: {type: integer, format: int64}
+        mem_used: {type: integer, format: int64, description: MemTotal - MemAvailable}
+        container_cpu_percent: {type: number, format: double, nullable: true, description: Anteil an der gesamten CPU-Leistung}
+        container_mem_used: {type: integer, format: int64, nullable: true, description: ohne inaktiven Datei-Cache}
+        container_mem_limit: {type: integer, format: int64, nullable: true}
+    SystemPoint:
+      type: object
+      required: [t, cpu, mem]
+      properties:
+        t: {type: string, format: date-time}
+        cpu: {type: number, format: double}
+        mem: {type: integer, format: int64}
+        ctr_cpu: {type: number, format: double, nullable: true}
+        ctr_mem: {type: integer, format: int64, nullable: true}
+    MonitorLogLine:
+      type: object
+      required: [time, source]
+      properties:
+        time: {type: string, format: date-time}
+        source: {type: string, enum: [access, error, waf]}
+        status: {type: integer}
+        method: {type: string}
+        path: {type: string}
+        client: {type: string}
+        duration_ms: {type: number, format: double}
+        bytes: {type: integer, format: int64}
+        level: {type: string}
+        message: {type: string}
+    MonitorOverview:
+      type: object
+      required: [enabled, since, dropped, connections, global_events, hosts, system_series]
+      properties:
+        enabled: {type: boolean, description: NRP_MONITOR_ENABLED}
+        since: {type: string, format: date-time, nullable: true}
+        dropped: {type: integer, format: int64, description: Nicht lesbare Meldungen von nginx}
+        nginx: {allOf: [{$ref: '#/components/schemas/NginxStatus'}], nullable: true}
+        connections: {type: array, items: {$ref: '#/components/schemas/ConnSample'}, description: 'Aktive Verbindungen, alle 10 s, letzte Stunde'}
+        global_events: {type: array, items: {$ref: '#/components/schemas/MonitorEvent'}, description: Fehlerlog-Eintraege ohne Host}
+        system: {allOf: [{$ref: '#/components/schemas/SystemStatus'}], nullable: true}
+        system_series: {type: array, items: {$ref: '#/components/schemas/SystemPoint'}, description: 'Alle 10 s, letzte Stunde'}
+        hosts: {type: array, items: {$ref: '#/components/schemas/HostMonitorSummary'}}
     DnsProviderList:
       type: object
       required: [items]

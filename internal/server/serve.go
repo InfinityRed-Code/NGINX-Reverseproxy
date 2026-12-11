@@ -10,9 +10,11 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/SoftENGINE-IT/NGINX-Reverseproxy/internal/audit"
@@ -21,6 +23,7 @@ import (
 	"github.com/SoftENGINE-IT/NGINX-Reverseproxy/internal/secrets"
 	"github.com/SoftENGINE-IT/NGINX-Reverseproxy/internal/store"
 	"github.com/SoftENGINE-IT/NGINX-Reverseproxy/internal/store/dbq"
+	"github.com/SoftENGINE-IT/NGINX-Reverseproxy/internal/ui"
 )
 
 // EnsurePKI erzeugt beim Erststart die interne CA und das Server-Zertifikat
@@ -91,11 +94,12 @@ func httpServer(h http.Handler) *http.Server {
 		WriteTimeout: 120 * time.Second, IdleTimeout: 120 * time.Second, MaxHeaderBytes: 64 << 10}
 }
 
-func serveUntil(ctx context.Context, srv *http.Server, ln net.Listener) error {
+func (s *Server) serveUntil(ctx context.Context, srv *http.Server, ln net.Listener) error {
 	done := make(chan struct{})
 	go func() {
 		select {
 		case <-ctx.Done():
+			s.closeStreams() // Live-Verbindungen werden sonst nie "idle"
 			sctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 			defer cancel()
 			_ = srv.Shutdown(sctx)
@@ -119,7 +123,7 @@ func (s *Server) ServeMTLS(ctx context.Context, addr string, ca *pki.CA, cert tl
 	if err != nil {
 		return fmt.Errorf("API-Listener %s: %w", addr, err)
 	}
-	return serveUntil(ctx, httpServer(s.Handler()), ln)
+	return s.serveUntil(ctx, httpServer(s.WebHandler()), ln)
 }
 
 // ServeTokens startet den separaten Token-Listener (TLS ohne Client-Zertifikat).
@@ -128,9 +132,50 @@ func (s *Server) ServeTokens(ctx context.Context, addr string, cert tls.Certific
 	if err != nil {
 		return fmt.Errorf("Token-Listener %s: %w", addr, err)
 	}
-	srv := httpServer(s.Handler())
+	srv := httpServer(s.WebHandler())
 	srv.BaseContext = func(net.Listener) context.Context { return auth.WithTokenListener(context.Background()) }
-	return serveUntil(ctx, srv, ln)
+	return s.serveUntil(ctx, srv, ln)
+}
+
+// WebHandler ist der Handler der Netzwerk-Listener: die API unter /api/v1 mit
+// Schutz gegen Cross-Site-Anfragen aus Browsern und, mit NRP_UI_ENABLED, das
+// WebUI unter /ui/. Die UI-Dateien sind ohne Anmeldung abrufbar (auf dem
+// mTLS-Listener verlangt schon TLS ein Client-Zertifikat); sie enthalten nichts
+// Vertrauliches, alle Daten kommen ueber die API.
+func (s *Server) WebHandler() http.Handler {
+	api := s.sameOrigin(s.Handler())
+	mux := http.NewServeMux()
+	if s.d.Cfg.UIEnabled {
+		mux.Handle("/ui/", http.StripPrefix("/ui", ui.Handler()))
+		mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
+			http.Redirect(w, r, "/ui/", http.StatusFound)
+		})
+	}
+	mux.Handle("/", api)
+	return mux
+}
+
+// sameOrigin lehnt Anfragen ab, die ein Browser im Auftrag einer fremden Seite
+// stellt. Ein im Browser installiertes Client-Zertifikat wird wie ein Cookie
+// automatisch mitgeschickt; ohne diese Pruefung koennte jede Webseite Aenderungen
+// ausloesen (CSRF). CLI, curl und Skripte setzen diese Header nicht.
+func (s *Server) sameOrigin(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		reason := ""
+		if site := r.Header.Get("Sec-Fetch-Site"); site != "" && site != "same-origin" && site != "none" {
+			reason = "Sec-Fetch-Site: " + site
+		} else if o := r.Header.Get("Origin"); o != "" {
+			if u, err := url.Parse(o); err != nil || u.Host == "" || !strings.EqualFold(u.Host, r.Host) {
+				reason = "Origin: " + o
+			}
+		}
+		if reason != "" {
+			s.d.Log.Warn("Cross-Site-Anfrage abgelehnt", "path", r.URL.Path, "method", r.Method, "reason", reason, "source_ip", sourceIP(r))
+			s.writeError(w, r, errf(http.StatusForbidden, "Anfragen von fremden Webseiten sind nicht erlaubt (%s)", reason))
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 // ServeUnix startet den lokalen Socket (0600, root). Wer docker exec ausfuehren
@@ -158,7 +203,7 @@ func (s *Server) ServeUnix(ctx context.Context, path string) error {
 		return auth.WithIdentity(ctx, auth.Identity{Type: auth.TypeLocal, ID: "uid=" + strconv.FormatUint(uint64(uid), 10), Role: auth.Admin})
 	}
 	defer os.Remove(path)
-	return serveUntil(ctx, srv, ln)
+	return s.serveUntil(ctx, srv, ln)
 }
 
 // InProcess ruft den Handler ohne Netzwerk auf (Offline-Modus der CLI).

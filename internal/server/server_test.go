@@ -1,6 +1,7 @@
 package server_test
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"crypto/ecdsa"
@@ -15,6 +16,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -27,6 +29,7 @@ import (
 	"github.com/SoftENGINE-IT/NGINX-Reverseproxy/internal/audit"
 	"github.com/SoftENGINE-IT/NGINX-Reverseproxy/internal/auth"
 	"github.com/SoftENGINE-IT/NGINX-Reverseproxy/internal/config"
+	"github.com/SoftENGINE-IT/NGINX-Reverseproxy/internal/monitor"
 	"github.com/SoftENGINE-IT/NGINX-Reverseproxy/internal/nginx"
 	"github.com/SoftENGINE-IT/NGINX-Reverseproxy/internal/pki"
 	"github.com/SoftENGINE-IT/NGINX-Reverseproxy/internal/reconcile"
@@ -52,6 +55,7 @@ type env struct {
 	box *secrets.Box
 	srv *server.Server
 	h   http.Handler
+	mon *monitor.Monitor
 }
 
 var (
@@ -79,8 +83,13 @@ func newEnv(t *testing.T, mod func(*config.Config)) *env {
 		}
 	}
 	rec := reconcile.New(cfg, st, box, fakeNginx{}, nil, nil)
-	srv := server.New(server.Deps{Cfg: cfg, Store: st, Box: box, Reconciler: rec, Nginx: nginx.New(cfg.NginxBin, ""), Version: "test"})
-	return &env{t: t, cfg: cfg, st: st, box: box, srv: srv, h: srv.Handler()}
+	var mon *monitor.Monitor
+	if cfg.MonitorEnabled {
+		mon = monitor.New()
+	}
+	srv := server.New(server.Deps{Cfg: cfg, Store: st, Box: box, Reconciler: rec, Nginx: nginx.New(cfg.NginxBin, ""),
+		Monitor: mon, Version: "test"})
+	return &env{t: t, cfg: cfg, st: st, box: box, srv: srv, h: srv.Handler(), mon: mon}
 }
 
 type resp struct {
@@ -254,7 +263,7 @@ func TestHostLifecycle(t *testing.T) {
 	r := e.want(e.do(operator, "POST", "/hosts", hostBody("App.Example.com.")), 201)
 	r.json(t, &created)
 	if created.Host.Fqdn != "app.example.com" || created.Host.Status != apigen.HostStatusPendingCertificate || created.Job == nil ||
-		created.Job.Kind != apigen.CertIssue || created.Host.ExternalPort != 443 || created.Host.Version != 1 {
+		created.Job.Kind != apigen.JobKindCertIssue || created.Host.ExternalPort != 443 || created.Host.Version != 1 {
 		t.Fatalf("angelegter Host: %s", r.body)
 	}
 	if loc := r.hdr.Get("Location"); loc != "/api/v1/jobs/"+created.Job.Id {
@@ -876,4 +885,193 @@ func TestDNSProvidersAndWildcards(t *testing.T) {
 	}
 	e.want(e.do(admin, "DELETE", "/dns-providers/cf", nil, "If-Match", "*"), 204)
 	e.want(e.do(viewer, "GET", "/dns-providers/cf", nil), 404)
+}
+
+// ── Monitoring, WebUI, Cross-Site-Schutz ────────────────────────────────────
+
+func TestMonitorEndpoints(t *testing.T) {
+	off := newEnv(t, nil)
+	var o apigen.MonitorOverview
+	off.want(off.do(viewer, "GET", "/monitor", nil), 200).json(t, &o)
+	if o.Enabled || len(o.Hosts) != 0 {
+		t.Errorf("deaktiviert: %+v", o)
+	}
+	off.want(off.do(viewer, "GET", "/monitor/hosts/app.example.com", nil), 409)
+
+	e := newEnv(t, func(c *config.Config) { c.MonitorEnabled = true })
+	e.want(e.do(operator, "POST", "/hosts", hostBody("app.example.com")), 201)
+	e.want(e.do(operator, "POST", "/hosts", hostBody("idle.example.com")), 201)
+	line := func(host string, status int) []byte {
+		return fmt.Appendf(nil, `<190>Dec 11 10:00:30 nrp_access: {"t":1,"h":"%s","s":%d,"rt":0.02,"ut":"-","b":10,"m":"GET","u":"/","a":"192.0.2.1"}`, host, status)
+	}
+	for range 3 {
+		e.mon.Handle(line("app.example.com", 200))
+	}
+	e.mon.Handle(line("app.example.com", 502))
+	e.mon.Handle(line("_", 404))
+	e.mon.SetNginx(monitor.NginxStatus{Sample: monitor.Sample{Time: time.Now(), Active: 4}, Requests: 9})
+
+	e.want(e.do(viewer, "GET", "/monitor", nil), 200).json(t, &o)
+	if !o.Enabled || o.Nginx == nil || o.Nginx.Active != 4 || len(o.Connections) != 1 || len(o.Hosts) != 3 {
+		t.Fatalf("Uebersicht: %+v", o)
+	}
+	byName := map[string]apigen.HostMonitorSummary{}
+	for _, h := range o.Hosts {
+		byName[h.Fqdn] = h
+	}
+	app := byName["app.example.com"]
+	if !app.Known || app.Last1m.Requests != 4 || app.Last1m.Status["2xx"] != 3 || app.Last1m.Status["5xx"] != 1 ||
+		app.Last1m.Codes["502"] != 1 || app.LastRequestAt == nil || len(app.Trend.Requests) != 60 ||
+		app.Trend.Requests[59] != 4 || app.Trend.ServerErrors[59] != 1 {
+		t.Errorf("app: %+v", app)
+	}
+	if idle := byName["idle.example.com"]; !idle.Known || idle.Total != 0 || idle.LastRequestAt != nil {
+		t.Errorf("Host ohne Verkehr: %+v", idle)
+	}
+	if u := byName["_"]; u.Known || u.Total != 1 {
+		t.Errorf("unbekannte Namen: %+v", u)
+	}
+
+	var h apigen.HostMonitor
+	e.want(e.do(viewer, "GET", "/monitor/hosts/App.Example.com", nil), 200).json(t, &h)
+	if h.Fqdn != "app.example.com" || len(h.Minutes) != 60 || len(h.Fives) != 288 || h.Minutes[59].Requests != 4 ||
+		len(h.Events) != 1 || *h.Events[0].Status != 502 || h.Last24h.Requests != 4 {
+		t.Errorf("Host-Detail: fqdn=%s minutes=%d events=%+v", h.Fqdn, len(h.Minutes), h.Events)
+	}
+	e.want(e.do(viewer, "GET", "/monitor/hosts/_", nil), 200)
+	e.want(e.do(viewer, "GET", "/monitor/hosts/nope.example.com", nil), 404)
+}
+
+func TestMeAndProviderKinds(t *testing.T) {
+	e := newEnv(t, nil)
+	var me apigen.Me
+	e.want(e.do(operator, "GET", "/me", nil), 200).json(t, &me)
+	if me.Id != "otto" || me.Role != "operator" || me.Type != "mtls" {
+		t.Errorf("me: %+v", me)
+	}
+	var kinds apigen.DnsProviderKindList
+	e.want(e.do(viewer, "GET", "/dns-provider-kinds", nil), 200).json(t, &kinds)
+	names := []string{}
+	for _, k := range kinds.Items {
+		names = append(names, string(k.Name))
+		if k.Name == "ionos" && (len(k.Fields) != 1 || !k.Fields[0].Secret || !k.Fields[0].Required) {
+			t.Errorf("ionos-Felder: %+v", k.Fields)
+		}
+	}
+	if strings.Join(names, ",") != "azure,cloudflare,ionos" {
+		t.Errorf("Provider: %v", names)
+	}
+}
+
+func webDo(t *testing.T, h http.Handler, method, path string, hdr ...string) *http.Response {
+	t.Helper()
+	req, _ := http.NewRequest(method, "https://proxy.example.com:8443"+path, strings.NewReader(`{}`))
+	req.Host = "proxy.example.com:8443"
+	req.Header.Set("Content-Type", "application/json")
+	for i := 0; i+1 < len(hdr); i += 2 {
+		req.Header.Set(hdr[i], hdr[i+1])
+	}
+	res, err := server.InProcess{Handler: h, Identity: admin}.RoundTrip(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return res
+}
+
+func TestWebUIAndCrossSiteGuard(t *testing.T) {
+	e := newEnv(t, func(c *config.Config) { c.UIEnabled = true })
+	h := e.srv.WebHandler()
+	res := webDo(t, h, "GET", "/ui/")
+	body, _ := io.ReadAll(res.Body)
+	if res.StatusCode != 200 || !strings.Contains(string(body), "<html") {
+		t.Fatalf("/ui/: %d %s", res.StatusCode, body)
+	}
+	if csp := res.Header.Get("Content-Security-Policy"); !strings.Contains(csp, "script-src 'self'") || !strings.Contains(csp, "frame-ancestors 'none'") {
+		t.Errorf("CSP: %q", csp)
+	}
+	if res = webDo(t, h, "GET", "/"); res.StatusCode != 302 || res.Header.Get("Location") != "/ui/" {
+		t.Errorf("/: %d %s", res.StatusCode, res.Header.Get("Location"))
+	}
+	if res = webDo(t, h, "GET", "/api/v1/me"); res.StatusCode != 200 {
+		t.Errorf("API ueber WebHandler: %d", res.StatusCode)
+	}
+
+	// Fremde Seiten duerfen nichts ausloesen, auch nicht mit Client-Zertifikat im Browser.
+	for _, hdr := range [][]string{
+		{"Sec-Fetch-Site", "cross-site"},
+		{"Sec-Fetch-Site", "same-site"},
+		{"Origin", "https://evil.example"},
+		{"Origin", "null"},
+	} {
+		if res = webDo(t, h, "POST", "/api/v1/render/reconcile", hdr...); res.StatusCode != 403 {
+			t.Errorf("%v: HTTP %d, erwartet 403", hdr, res.StatusCode)
+		}
+	}
+	for _, hdr := range [][]string{
+		{},                                // CLI, curl
+		{"Sec-Fetch-Site", "same-origin"}, // WebUI
+		{"Origin", "https://proxy.example.com:8443"},
+	} {
+		if res = webDo(t, h, "GET", "/api/v1/hosts", hdr...); res.StatusCode != 200 {
+			t.Errorf("%v: HTTP %d, erwartet 200", hdr, res.StatusCode)
+		}
+	}
+
+	// Ohne NRP_UI_ENABLED gibt es kein UI.
+	off := newEnv(t, nil).srv.WebHandler()
+	if res = webDo(t, off, "GET", "/ui/"); res.StatusCode != 404 {
+		t.Errorf("UI ohne NRP_UI_ENABLED: %d", res.StatusCode)
+	}
+}
+
+func TestHostMonitorLive(t *testing.T) {
+	e := newEnv(t, func(c *config.Config) { c.MonitorEnabled = true })
+	e.want(e.do(operator, "POST", "/hosts", hostBody("app.example.com")), 201)
+	h := e.srv.WebHandler()
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h.ServeHTTP(w, r.WithContext(auth.WithIdentity(r.Context(), viewer)))
+	}))
+	defer ts.Close()
+
+	res, err := http.Get(ts.URL + "/api/v1/monitor/hosts/app.example.com/live")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	if res.StatusCode != 200 || res.Header.Get("Content-Type") != "text/event-stream" {
+		t.Fatalf("HTTP %d %s", res.StatusCode, res.Header.Get("Content-Type"))
+	}
+	rd := bufio.NewReader(res.Body)
+	if l, _ := rd.ReadString('\n'); !strings.HasPrefix(l, ": nrp live app.example.com") {
+		t.Fatalf("erste Zeile: %q", l)
+	}
+	line := func(host string, status int) []byte {
+		return fmt.Appendf(nil, `<190>Dec 11 10:00:30 nrp_access: {"t":1,"h":"%s","s":%d,"rt":0.25,"ut":"-","b":42,"m":"POST","u":"/login","a":"192.0.2.1"}`, host, status)
+	}
+	go func() {
+		time.Sleep(100 * time.Millisecond)
+		e.mon.Handle(line("other.example.com", 200)) // anderer Host: nicht im Strom
+		e.mon.Handle(line("app.example.com", 401))
+	}()
+	var data string
+	for data == "" {
+		l, err := rd.ReadString('\n')
+		if err != nil {
+			t.Fatal(err)
+		}
+		data, _ = strings.CutPrefix(strings.TrimSpace(l), "data: ")
+	}
+	var got apigen.MonitorLogLine
+	if err := json.Unmarshal([]byte(data), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.Source != "access" || *got.Status != 401 || *got.Method != "POST" || *got.DurationMs != 250 || *got.Bytes != 42 {
+		t.Errorf("Zeile: %s", data)
+	}
+
+	if r := e.do(viewer, "GET", "/monitor/hosts/nope.example.com/live", nil); r.code != 404 {
+		t.Errorf("unbekannter Host: %d", r.code)
+	}
+	off := newEnv(t, nil)
+	off.want(off.do(viewer, "GET", "/monitor/hosts/app.example.com/live", nil), 409)
 }

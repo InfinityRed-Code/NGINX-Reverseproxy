@@ -40,6 +40,11 @@ type Config struct {
 	// ACMEDNSResolvers: Resolver fuer die DNS-01-Propagationspruefung (leer = System).
 	ACMEDNSResolvers []string
 
+	// UIEnabled liefert das WebUI unter /ui/ auf dem mTLS- und dem Token-Listener aus.
+	UIEnabled bool
+	// MonitorEnabled: Kennzahlen je Host (nginx meldet per syslog an nrpd).
+	MonitorEnabled bool
+
 	LogLevel    string
 	CrowdsecURL string
 	LogMaxBytes int64
@@ -80,7 +85,11 @@ func splitList(s string) []string {
 }
 
 func Load() Config {
+	ui := envBool("NRP_UI_ENABLED", false)
 	return Config{
+		UIEnabled:      ui,
+		MonitorEnabled: envBool("NRP_MONITOR_ENABLED", ui),
+
 		DBDir:         env("NRP_DB_DIR", "/var/lib/nrp/db"),
 		BackupDir:     env("NRP_BACKUP_DIR", "/var/lib/nrp/backups"),
 		RunDir:        env("NRP_RUN_DIR", "/run/nrp"),
@@ -123,3 +132,9 @@ func (c Config) SocketPath() string { return c.RunDir + "/nrp.sock" }
 func (c Config) RenderDir() string  { return c.RunDir + "/render" }
 func (c Config) CertsDir() string   { return c.RunDir + "/certs" }
 func (c Config) AcmeDir() string    { return c.RunDir + "/acme" }
+
+// MonitorSocket empfaengt Zugriffe und Fehler von nginx (syslog, unixgram).
+func (c Config) MonitorSocket() string { return c.RunDir + "/monitor.sock" }
+
+// NginxStatusSocket ist der stub_status-Server von nginx.
+func (c Config) NginxStatusSocket() string { return c.RunDir + "/nginx-status.sock" }

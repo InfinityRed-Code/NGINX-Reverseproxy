@@ -32,6 +32,29 @@ server {
 }
 {{end}}{{end}}
 
+{{define "05-monitor.conf" -}}
+# NRP v3 - Monitoring (NRP_MONITOR_ENABLED). Nicht manuell bearbeiten.
+# Zugriffe und Fehler gehen zusaetzlich zu den Logdateien per syslog an nrpd
+# (nur im Speicher); access.log bleibt im Format combined (CrowdSec, fail2ban).
+log_format nrp_monitor escape=json '{"t":$msec,"h":"$server_name","s":$status,"rt":$request_time,"ut":"$upstream_response_time","b":$body_bytes_sent,"m":"$request_method","u":"$uri","a":"$remote_addr"}';
+access_log syslog:server=unix:{{.Socket}},tag=nrp_access,nohostname nrp_monitor;
+error_log {{.ErrorLog}} warn;
+error_log syslog:server=unix:{{.Socket}},tag=nrp_error,nohostname warn;
+
+# Aktive Verbindungen fuer nrpd, nur lokal.
+server {
+    listen unix:{{.StatusSocket}};
+    access_log off;
+
+    location = /stub_status {
+        stub_status;
+    }
+    location / {
+        return 404;
+    }
+}
+{{end}}
+
 {{define "10-ssl-params.conf" -}}
 # NRP v3 - TLS-Parameter nach Mozilla "Intermediate" (nur ECDHE, kein DHE).
 ssl_protocols TLSv1.2 TLSv1.3;

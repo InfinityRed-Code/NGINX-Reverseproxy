@@ -29,6 +29,7 @@ import (
 	"github.com/SoftENGINE-IT/NGINX-Reverseproxy/internal/audit"
 	"github.com/SoftENGINE-IT/NGINX-Reverseproxy/internal/auth"
 	"github.com/SoftENGINE-IT/NGINX-Reverseproxy/internal/config"
+	"github.com/SoftENGINE-IT/NGINX-Reverseproxy/internal/monitor"
 	"github.com/SoftENGINE-IT/NGINX-Reverseproxy/internal/nginx"
 	"github.com/SoftENGINE-IT/NGINX-Reverseproxy/internal/pki"
 	"github.com/SoftENGINE-IT/NGINX-Reverseproxy/internal/reconcile"
@@ -55,9 +56,11 @@ type Deps struct {
 	// WG ist nil, wenn WireGuard deaktiviert ist oder (offline) nicht gesteuert wird.
 	WG        wireguard.Manager
 	JobNotify func()
-	Version   string
-	Mode      string
-	Log       *slog.Logger
+	// Monitor ist nil, wenn das Monitoring deaktiviert ist.
+	Monitor *monitor.Monitor
+	Version string
+	Mode    string
+	Log     *slog.Logger
 }
 
 type Server struct {
@@ -70,7 +73,14 @@ type Server struct {
 	authFailures atomic.Int64
 	crsVersion   sync.Once
 	crsVer       string
+
+	// streams endet beim Herunterfahren und beendet offene Live-Verbindungen.
+	streams     chan struct{}
+	streamsOnce sync.Once
 }
+
+// closeStreams beendet alle Live-Verbindungen (Server-Sent Events).
+func (s *Server) closeStreams() { s.streamsOnce.Do(func() { close(s.streams) }) }
 
 func New(d Deps) *Server {
 	if d.Log == nil {
@@ -82,7 +92,7 @@ func New(d Deps) *Server {
 	if d.Mode == "" {
 		d.Mode = ModeService
 	}
-	return &Server{d: d, limiter: newFailLimiter(10, time.Minute), touched: map[string]time.Time{}}
+	return &Server{d: d, limiter: newFailLimiter(10, time.Minute), touched: map[string]time.Time{}, streams: make(chan struct{})}
 }
 
 // Handler liefert den vollstaendigen API-Handler inklusive Middleware.

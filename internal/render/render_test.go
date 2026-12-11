@@ -31,6 +31,9 @@ func host(fqdn string, mod func(*Host)) Host {
 var scenarios = map[string]Input{
 	"empty":    {WAFMode: "DetectionOnly", Paths: paths},
 	"standard": {WAFMode: "DetectionOnly", Paths: paths, Hosts: []Host{host("app.example.com", nil)}},
+	"monitor": {WAFMode: "DetectionOnly", Paths: paths, Monitor: &Monitor{Socket: "/run/nrp/monitor.sock",
+		StatusSocket: "/run/nrp/nginx-status.sock", ErrorLog: "/var/log/nrp/nginx/error.log"},
+		Hosts: []Host{host("app.example.com", nil), host("www.example.com", func(h *Host) { h.CertDir = "_wildcard.example.com" })}},
 	"variants": {WAFMode: "On", Paths: paths, CRSSetup: "# crs-setup aus dem Image\n",
 		WAFOverrides: "SecAction \"id:900000,phase:1,pass,t:none,nolog,setvar:tx.blocking_paranoia_level=2\"\n# nrp:after-rules\nSecRuleRemoveById 920350\n",
 		Hosts: []Host{

@@ -199,7 +199,7 @@ func (a *app) wafCmd() *cobra.Command {
 	set := &cobra.Command{
 		Use: "set on|detection-only|off", Short: "Globalen Modus setzen (pro Host: nrp host set FQDN --waf)", Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			mode, ok := map[string]apigen.WafMode{"on": apigen.On, "detection-only": apigen.DetectionOnly, "detectiononly": apigen.DetectionOnly, "off": apigen.Off}[strings.ToLower(args[0])]
+			mode, ok := map[string]apigen.WafMode{"on": apigen.WafModeOn, "detection-only": apigen.WafModeDetectionOnly, "detectiononly": apigen.WafModeDetectionOnly, "off": apigen.WafModeOff}[strings.ToLower(args[0])]
 			if !ok {
 				return fmt.Errorf("unbekannter Modus %q (on, detection-only, off)", args[0])
 			}

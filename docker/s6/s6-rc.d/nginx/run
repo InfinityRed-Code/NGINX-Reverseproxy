@@ -2,4 +2,6 @@
 # Datenebene. Unabhängig von nrpd: fällt nrpd aus, proxyt nginx mit der
 # letzten gültigen Generation weiter.
 exec 2>&1
+# Ein nach einem Absturz verbliebener stub_status-Socket (Monitoring) blockiert bind().
+rm -f /run/nrp/nginx-status.sock
 exec nginx -g 'daemon off;'

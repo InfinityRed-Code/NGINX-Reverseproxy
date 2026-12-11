@@ -40,22 +40,22 @@ const (
 
 // Defines values for CertificateSource.
 const (
-	Acme     CertificateSource = "acme"
-	Imported CertificateSource = "imported"
+	CertificateSourceAcme     CertificateSource = "acme"
+	CertificateSourceImported CertificateSource = "imported"
 )
 
 // Defines values for DnsProviderKind.
 const (
-	Azure      DnsProviderKind = "azure"
-	Cloudflare DnsProviderKind = "cloudflare"
-	Ionos      DnsProviderKind = "ionos"
+	DnsProviderKindAzure      DnsProviderKind = "azure"
+	DnsProviderKindCloudflare DnsProviderKind = "cloudflare"
+	DnsProviderKindIonos      DnsProviderKind = "ionos"
 )
 
 // Defines values for GenerationStatus.
 const (
-	Applied    GenerationStatus = "applied"
-	Rejected   GenerationStatus = "rejected"
-	RolledBack GenerationStatus = "rolled_back"
+	GenerationStatusApplied    GenerationStatus = "applied"
+	GenerationStatusRejected   GenerationStatus = "rejected"
+	GenerationStatusRolledBack GenerationStatus = "rolled_back"
 )
 
 // Defines values for HostStatus.
@@ -67,9 +67,9 @@ const (
 
 // Defines values for JobKind.
 const (
-	CertIssue  JobKind = "cert_issue"
-	CertRenew  JobKind = "cert_renew"
-	CertRevoke JobKind = "cert_revoke"
+	JobKindCertIssue  JobKind = "cert_issue"
+	JobKindCertRenew  JobKind = "cert_renew"
+	JobKindCertRevoke JobKind = "cert_revoke"
 )
 
 // Defines values for JobStatus.
@@ -80,11 +80,25 @@ const (
 	JobStatusSucceeded JobStatus = "succeeded"
 )
 
+// Defines values for MonitorEventSource.
+const (
+	MonitorEventSourceAccess MonitorEventSource = "access"
+	MonitorEventSourceError  MonitorEventSource = "error"
+	MonitorEventSourceWaf    MonitorEventSource = "waf"
+)
+
+// Defines values for MonitorLogLineSource.
+const (
+	MonitorLogLineSourceAccess MonitorLogLineSource = "access"
+	MonitorLogLineSourceError  MonitorLogLineSource = "error"
+	MonitorLogLineSourceWaf    MonitorLogLineSource = "waf"
+)
+
 // Defines values for Role.
 const (
-	Admin    Role = "admin"
-	Operator Role = "operator"
-	Viewer   Role = "viewer"
+	RoleAdmin    Role = "admin"
+	RoleOperator Role = "operator"
+	RoleViewer   Role = "viewer"
 )
 
 // Defines values for SiteStatus.
@@ -103,21 +117,21 @@ const (
 
 // Defines values for StatusMode.
 const (
-	Offline StatusMode = "offline"
-	Service StatusMode = "service"
+	StatusModeOffline StatusMode = "offline"
+	StatusModeService StatusMode = "service"
 )
 
 // Defines values for UpstreamScheme.
 const (
-	Http  UpstreamScheme = "http"
-	Https UpstreamScheme = "https"
+	UpstreamSchemeHttp  UpstreamScheme = "http"
+	UpstreamSchemeHttps UpstreamScheme = "https"
 )
 
 // Defines values for WafMode.
 const (
-	DetectionOnly WafMode = "DetectionOnly"
-	Off           WafMode = "Off"
-	On            WafMode = "On"
+	WafModeDetectionOnly WafMode = "DetectionOnly"
+	WafModeOff           WafMode = "Off"
+	WafModeOn            WafMode = "On"
 )
 
 // Defines values for WildcardStatus.
@@ -129,10 +143,10 @@ const (
 
 // Defines values for ListJobsParamsStatus.
 const (
-	Failed    ListJobsParamsStatus = "failed"
-	Queued    ListJobsParamsStatus = "queued"
-	Running   ListJobsParamsStatus = "running"
-	Succeeded ListJobsParamsStatus = "succeeded"
+	ListJobsParamsStatusFailed    ListJobsParamsStatus = "failed"
+	ListJobsParamsStatusQueued    ListJobsParamsStatus = "queued"
+	ListJobsParamsStatusRunning   ListJobsParamsStatus = "running"
+	ListJobsParamsStatusSucceeded ListJobsParamsStatus = "succeeded"
 )
 
 // Defines values for GetSiteInstallScriptParamsOs.
@@ -288,6 +302,18 @@ type CertificateSummary struct {
 	NotAfter time.Time `json:"not_after"`
 }
 
+// ConnSample defines model for ConnSample.
+type ConnSample struct {
+	Active  int64     `json:"active"`
+	Reading int64     `json:"reading"`
+	T       time.Time `json:"t"`
+	Waiting int64     `json:"waiting"`
+	Writing int64     `json:"writing"`
+}
+
+// Counts defines model for Counts.
+type Counts map[string]int64
+
 // DnsProvider defines model for DnsProvider.
 type DnsProvider struct {
 	Config    map[string]string `json:"config"`
@@ -300,6 +326,16 @@ type DnsProvider struct {
 	UpdatedAt  time.Time `json:"updated_at"`
 	Version    int64     `json:"version"`
 	Zones      []string  `json:"zones"`
+}
+
+// DnsProviderField defines model for DnsProviderField.
+type DnsProviderField struct {
+	Default     *string   `json:"default,omitempty"`
+	Description *string   `json:"description,omitempty"`
+	Enum        *[]string `json:"enum,omitempty"`
+	Name        string    `json:"name"`
+	Required    bool      `json:"required"`
+	Secret      bool      `json:"secret"`
 }
 
 // DnsProviderInput defines model for DnsProviderInput.
@@ -318,6 +354,18 @@ type DnsProviderInput struct {
 
 // DnsProviderKind defines model for DnsProviderKind.
 type DnsProviderKind string
+
+// DnsProviderKindInfo defines model for DnsProviderKindInfo.
+type DnsProviderKindInfo struct {
+	Fields []DnsProviderField `json:"fields"`
+	Name   DnsProviderKind    `json:"name"`
+	Title  string             `json:"title"`
+}
+
+// DnsProviderKindList defines model for DnsProviderKindList.
+type DnsProviderKindList struct {
+	Items []DnsProviderKindInfo `json:"items"`
+}
 
 // DnsProviderList defines model for DnsProviderList.
 type DnsProviderList struct {
@@ -389,6 +437,49 @@ type HostList struct {
 	NextCursor *string `json:"next_cursor"`
 }
 
+// HostMonitor defines model for HostMonitor.
+type HostMonitor struct {
+	// Events Letzte Fehler und WAF-Treffer
+	Events []MonitorEvent `json:"events"`
+
+	// Fives 24 Stunden in 5-Minuten-Schritten
+	Fives         []MonitorBucket `json:"fives"`
+	Fqdn          string          `json:"fqdn"`
+	InFlight      float32         `json:"in_flight"`
+	Known         bool            `json:"known"`
+	Last1m        MonitorWindow   `json:"last_1m"`
+	Last24h       MonitorWindow   `json:"last_24h"`
+	Last5m        MonitorWindow   `json:"last_5m"`
+	Last60m       MonitorWindow   `json:"last_60m"`
+	LastRequestAt *time.Time      `json:"last_request_at"`
+
+	// Minutes 60 Minuten
+	Minutes []MonitorBucket `json:"minutes"`
+	Total   int64           `json:"total"`
+}
+
+// HostMonitorSummary defines model for HostMonitorSummary.
+type HostMonitorSummary struct {
+	// Fqdn "_" = unbekannte Namen (Catch-All)
+	Fqdn string `json:"fqdn"`
+
+	// InFlight Geschaetzte gleichzeitige Anfragen (Summe der Dauer / Zeitraum, 5 min)
+	InFlight float32 `json:"in_flight"`
+
+	// Known Host ist konfiguriert
+	Known         bool          `json:"known"`
+	Last1m        MonitorWindow `json:"last_1m"`
+	Last5m        MonitorWindow `json:"last_5m"`
+	Last60m       MonitorWindow `json:"last_60m"`
+	LastRequestAt *time.Time    `json:"last_request_at"`
+
+	// Total Anfragen seit Start der Erfassung
+	Total int64 `json:"total"`
+
+	// Trend Letzte 60 Minuten, je Minute ein Wert, aelteste zuerst
+	Trend MonitorTrend `json:"trend"`
+}
+
 // Hsts defines model for Hsts.
 type Hsts struct {
 	IncludeSubdomains bool  `json:"include_subdomains"`
@@ -420,6 +511,135 @@ type JobStatus string
 type JobList struct {
 	Items      []Job   `json:"items"`
 	NextCursor *string `json:"next_cursor"`
+}
+
+// Me defines model for Me.
+type Me struct {
+	Id string `json:"id"`
+
+	// Name Anzeigename (bei Tokens der Token-Name)
+	Name string `json:"name"`
+	Role Role   `json:"role"`
+
+	// Type mtls, token, local oder offline
+	Type string `json:"type"`
+}
+
+// MonitorBucket defines model for MonitorBucket.
+type MonitorBucket struct {
+	AvgMs    float32 `json:"avg_ms"`
+	Bytes    int64   `json:"bytes"`
+	Errors   int64   `json:"errors"`
+	P95Ms    float32 `json:"p95_ms"`
+	Requests int64   `json:"requests"`
+	Status   Counts  `json:"status"`
+
+	// T Beginn des Abschnitts
+	T   time.Time `json:"t"`
+	Waf int64     `json:"waf"`
+}
+
+// MonitorEvent defines model for MonitorEvent.
+type MonitorEvent struct {
+	Client *string `json:"client,omitempty"`
+
+	// Level Fehlerlog: error, warn, ...; WAF: blocked oder detected
+	Level   *string            `json:"level,omitempty"`
+	Message string             `json:"message"`
+	Method  *string            `json:"method,omitempty"`
+	Path    *string            `json:"path,omitempty"`
+	Source  MonitorEventSource `json:"source"`
+	Status  *int               `json:"status,omitempty"`
+	Time    time.Time          `json:"time"`
+}
+
+// MonitorEventSource defines model for MonitorEvent.Source.
+type MonitorEventSource string
+
+// MonitorLogLine defines model for MonitorLogLine.
+type MonitorLogLine struct {
+	Bytes      *int64               `json:"bytes,omitempty"`
+	Client     *string              `json:"client,omitempty"`
+	DurationMs *float64             `json:"duration_ms,omitempty"`
+	Level      *string              `json:"level,omitempty"`
+	Message    *string              `json:"message,omitempty"`
+	Method     *string              `json:"method,omitempty"`
+	Path       *string              `json:"path,omitempty"`
+	Source     MonitorLogLineSource `json:"source"`
+	Status     *int                 `json:"status,omitempty"`
+	Time       time.Time            `json:"time"`
+}
+
+// MonitorLogLineSource defines model for MonitorLogLine.Source.
+type MonitorLogLineSource string
+
+// MonitorOverview defines model for MonitorOverview.
+type MonitorOverview struct {
+	// Connections Aktive Verbindungen, alle 10 s, letzte Stunde
+	Connections []ConnSample `json:"connections"`
+
+	// Dropped Nicht lesbare Meldungen von nginx
+	Dropped int64 `json:"dropped"`
+
+	// Enabled NRP_MONITOR_ENABLED
+	Enabled bool `json:"enabled"`
+
+	// GlobalEvents Fehlerlog-Eintraege ohne Host
+	GlobalEvents []MonitorEvent       `json:"global_events"`
+	Hosts        []HostMonitorSummary `json:"hosts"`
+	Nginx        *NginxStatus         `json:"nginx"`
+	Since        *time.Time           `json:"since"`
+	System       *SystemStatus        `json:"system"`
+
+	// SystemSeries Alle 10 s, letzte Stunde
+	SystemSeries []SystemPoint `json:"system_series"`
+}
+
+// MonitorTrend Letzte 60 Minuten, je Minute ein Wert, aelteste zuerst
+type MonitorTrend struct {
+	// ClientErrors 4xx
+	ClientErrors []int64 `json:"client_errors"`
+	Requests     []int64 `json:"requests"`
+
+	// ServerErrors 5xx
+	ServerErrors []int64 `json:"server_errors"`
+}
+
+// MonitorWindow defines model for MonitorWindow.
+type MonitorWindow struct {
+	AvgMs float32 `json:"avg_ms"`
+	Bytes int64   `json:"bytes"`
+
+	// Codes Anfragen je Statuscode
+	Codes Counts `json:"codes"`
+
+	// Errors Eintraege im nginx-Fehlerlog
+	Errors int64 `json:"errors"`
+
+	// P50Ms Aus Latenz-Eimern geschaetzt
+	P50Ms    float32 `json:"p50_ms"`
+	P95Ms    float32 `json:"p95_ms"`
+	P99Ms    float32 `json:"p99_ms"`
+	Requests int64   `json:"requests"`
+
+	// Status Anfragen je Statusklasse (1xx bis 5xx)
+	Status Counts `json:"status"`
+
+	// Waf WAF-Treffer
+	Waf        int64 `json:"waf"`
+	WafBlocked int64 `json:"waf_blocked"`
+}
+
+// NginxStatus defines model for NginxStatus.
+type NginxStatus struct {
+	Accepts  int64     `json:"accepts"`
+	Active   int64     `json:"active"`
+	Handled  int64     `json:"handled"`
+	Reading  int64     `json:"reading"`
+	Requests int64     `json:"requests"`
+	Time     time.Time `json:"time"`
+	Waiting  int64     `json:"waiting"`
+	Writing  int64     `json:"writing"`
 }
 
 // Problem defines model for Problem.
@@ -581,6 +801,35 @@ type Status struct {
 
 // StatusMode defines model for Status.Mode.
 type StatusMode string
+
+// SystemPoint defines model for SystemPoint.
+type SystemPoint struct {
+	Cpu    float64   `json:"cpu"`
+	CtrCpu *float64  `json:"ctr_cpu"`
+	CtrMem *int64    `json:"ctr_mem"`
+	Mem    int64     `json:"mem"`
+	T      time.Time `json:"t"`
+}
+
+// SystemStatus Host-Werte aus /proc (Docker-Host bzw. Docker-Desktop-VM), Container-Werte aus der cgroup v2 von nrp
+type SystemStatus struct {
+	// ContainerCpuPercent Anteil an der gesamten CPU-Leistung
+	ContainerCpuPercent *float64 `json:"container_cpu_percent"`
+	ContainerMemLimit   *int64   `json:"container_mem_limit"`
+
+	// ContainerMemUsed ohne inaktiven Datei-Cache
+	ContainerMemUsed *int64  `json:"container_mem_used"`
+	CpuPercent       float64 `json:"cpu_percent"`
+	Cpus             int     `json:"cpus"`
+	Load1            float64 `json:"load1"`
+	Load15           float64 `json:"load15"`
+	Load5            float64 `json:"load5"`
+	MemTotal         int64   `json:"mem_total"`
+
+	// MemUsed MemTotal - MemAvailable
+	MemUsed int64     `json:"mem_used"`
+	Time    time.Time `json:"time"`
+}
 
 // Token defines model for Token.
 type Token struct {
@@ -998,6 +1247,9 @@ type ClientInterface interface {
 
 	RenewClient(ctx context.Context, name Name, body RenewClientJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// ListDnsProviderKinds request
+	ListDnsProviderKinds(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// ListDnsProviders request
 	ListDnsProviders(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
 
@@ -1046,6 +1298,18 @@ type ClientInterface interface {
 
 	// GetJob request
 	GetJob(ctx context.Context, id string, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// GetMe request
+	GetMe(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// GetMonitor request
+	GetMonitor(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// GetHostMonitor request
+	GetHostMonitor(ctx context.Context, fqdn Fqdn, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// GetHostMonitorLive request
+	GetHostMonitorLive(ctx context.Context, fqdn Fqdn, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// GetRenderCurrent request
 	GetRenderCurrent(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -1352,6 +1616,18 @@ func (c *Client) RenewClient(ctx context.Context, name Name, body RenewClientJSO
 	return c.Client.Do(req)
 }
 
+func (c *Client) ListDnsProviderKinds(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewListDnsProviderKindsRequest(c.Server)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
 func (c *Client) ListDnsProviders(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewListDnsProvidersRequest(c.Server)
 	if err != nil {
@@ -1558,6 +1834,54 @@ func (c *Client) ListJobs(ctx context.Context, params *ListJobsParams, reqEditor
 
 func (c *Client) GetJob(ctx context.Context, id string, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewGetJobRequest(c.Server, id)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) GetMe(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetMeRequest(c.Server)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) GetMonitor(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetMonitorRequest(c.Server)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) GetHostMonitor(ctx context.Context, fqdn Fqdn, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetHostMonitorRequest(c.Server, fqdn)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) GetHostMonitorLive(ctx context.Context, fqdn Fqdn, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetHostMonitorLiveRequest(c.Server, fqdn)
 	if err != nil {
 		return nil, err
 	}
@@ -2569,6 +2893,33 @@ func NewRenewClientRequestWithBody(server string, name Name, contentType string,
 	return req, nil
 }
 
+// NewListDnsProviderKindsRequest generates requests for ListDnsProviderKinds
+func NewListDnsProviderKindsRequest(server string) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/dns-provider-kinds")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest("GET", queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
 // NewListDnsProvidersRequest generates requests for ListDnsProviders
 func NewListDnsProvidersRequest(server string) (*http.Request, error) {
 	var err error
@@ -3244,6 +3595,128 @@ func NewGetJobRequest(server string, id string) (*http.Request, error) {
 	}
 
 	operationPath := fmt.Sprintf("/jobs/%s", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest("GET", queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewGetMeRequest generates requests for GetMe
+func NewGetMeRequest(server string) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/me")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest("GET", queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewGetMonitorRequest generates requests for GetMonitor
+func NewGetMonitorRequest(server string) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/monitor")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest("GET", queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewGetHostMonitorRequest generates requests for GetHostMonitor
+func NewGetHostMonitorRequest(server string, fqdn Fqdn) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithLocation("simple", false, "fqdn", runtime.ParamLocationPath, fqdn)
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/monitor/hosts/%s", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest("GET", queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewGetHostMonitorLiveRequest generates requests for GetHostMonitorLive
+func NewGetHostMonitorLiveRequest(server string, fqdn Fqdn) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithLocation("simple", false, "fqdn", runtime.ParamLocationPath, fqdn)
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/monitor/hosts/%s/live", pathParam0)
 	if operationPath[0] == '/' {
 		operationPath = "." + operationPath
 	}
@@ -4317,6 +4790,9 @@ type ClientWithResponsesInterface interface {
 
 	RenewClientWithResponse(ctx context.Context, name Name, body RenewClientJSONRequestBody, reqEditors ...RequestEditorFn) (*RenewClientResponse, error)
 
+	// ListDnsProviderKindsWithResponse request
+	ListDnsProviderKindsWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*ListDnsProviderKindsResponse, error)
+
 	// ListDnsProvidersWithResponse request
 	ListDnsProvidersWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*ListDnsProvidersResponse, error)
 
@@ -4365,6 +4841,18 @@ type ClientWithResponsesInterface interface {
 
 	// GetJobWithResponse request
 	GetJobWithResponse(ctx context.Context, id string, reqEditors ...RequestEditorFn) (*GetJobResponse, error)
+
+	// GetMeWithResponse request
+	GetMeWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetMeResponse, error)
+
+	// GetMonitorWithResponse request
+	GetMonitorWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetMonitorResponse, error)
+
+	// GetHostMonitorWithResponse request
+	GetHostMonitorWithResponse(ctx context.Context, fqdn Fqdn, reqEditors ...RequestEditorFn) (*GetHostMonitorResponse, error)
+
+	// GetHostMonitorLiveWithResponse request
+	GetHostMonitorLiveWithResponse(ctx context.Context, fqdn Fqdn, reqEditors ...RequestEditorFn) (*GetHostMonitorLiveResponse, error)
 
 	// GetRenderCurrentWithResponse request
 	GetRenderCurrentWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetRenderCurrentResponse, error)
@@ -4776,6 +5264,29 @@ func (r RenewClientResponse) StatusCode() int {
 	return 0
 }
 
+type ListDnsProviderKindsResponse struct {
+	Body                          []byte
+	HTTPResponse                  *http.Response
+	JSON200                       *DnsProviderKindList
+	ApplicationproblemJSONDefault *Problem
+}
+
+// Status returns HTTPResponse.Status
+func (r ListDnsProviderKindsResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ListDnsProviderKindsResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
 type ListDnsProvidersResponse struct {
 	Body                          []byte
 	HTTPResponse                  *http.Response
@@ -5068,6 +5579,97 @@ func (r GetJobResponse) Status() string {
 
 // StatusCode returns HTTPResponse.StatusCode
 func (r GetJobResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+type GetMeResponse struct {
+	Body                          []byte
+	HTTPResponse                  *http.Response
+	JSON200                       *Me
+	ApplicationproblemJSONDefault *Problem
+}
+
+// Status returns HTTPResponse.Status
+func (r GetMeResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetMeResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+type GetMonitorResponse struct {
+	Body                          []byte
+	HTTPResponse                  *http.Response
+	JSON200                       *MonitorOverview
+	ApplicationproblemJSONDefault *Problem
+}
+
+// Status returns HTTPResponse.Status
+func (r GetMonitorResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetMonitorResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+type GetHostMonitorResponse struct {
+	Body                          []byte
+	HTTPResponse                  *http.Response
+	JSON200                       *HostMonitor
+	ApplicationproblemJSONDefault *Problem
+}
+
+// Status returns HTTPResponse.Status
+func (r GetHostMonitorResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetHostMonitorResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+type GetHostMonitorLiveResponse struct {
+	Body                          []byte
+	HTTPResponse                  *http.Response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// Status returns HTTPResponse.Status
+func (r GetHostMonitorLiveResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetHostMonitorLiveResponse) StatusCode() int {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.StatusCode
 	}
@@ -5781,6 +6383,15 @@ func (c *ClientWithResponses) RenewClientWithResponse(ctx context.Context, name 
 	return ParseRenewClientResponse(rsp)
 }
 
+// ListDnsProviderKindsWithResponse request returning *ListDnsProviderKindsResponse
+func (c *ClientWithResponses) ListDnsProviderKindsWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*ListDnsProviderKindsResponse, error) {
+	rsp, err := c.ListDnsProviderKinds(ctx, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseListDnsProviderKindsResponse(rsp)
+}
+
 // ListDnsProvidersWithResponse request returning *ListDnsProvidersResponse
 func (c *ClientWithResponses) ListDnsProvidersWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*ListDnsProvidersResponse, error) {
 	rsp, err := c.ListDnsProviders(ctx, reqEditors...)
@@ -5936,6 +6547,42 @@ func (c *ClientWithResponses) GetJobWithResponse(ctx context.Context, id string,
 		return nil, err
 	}
 	return ParseGetJobResponse(rsp)
+}
+
+// GetMeWithResponse request returning *GetMeResponse
+func (c *ClientWithResponses) GetMeWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetMeResponse, error) {
+	rsp, err := c.GetMe(ctx, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetMeResponse(rsp)
+}
+
+// GetMonitorWithResponse request returning *GetMonitorResponse
+func (c *ClientWithResponses) GetMonitorWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetMonitorResponse, error) {
+	rsp, err := c.GetMonitor(ctx, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetMonitorResponse(rsp)
+}
+
+// GetHostMonitorWithResponse request returning *GetHostMonitorResponse
+func (c *ClientWithResponses) GetHostMonitorWithResponse(ctx context.Context, fqdn Fqdn, reqEditors ...RequestEditorFn) (*GetHostMonitorResponse, error) {
+	rsp, err := c.GetHostMonitor(ctx, fqdn, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetHostMonitorResponse(rsp)
+}
+
+// GetHostMonitorLiveWithResponse request returning *GetHostMonitorLiveResponse
+func (c *ClientWithResponses) GetHostMonitorLiveWithResponse(ctx context.Context, fqdn Fqdn, reqEditors ...RequestEditorFn) (*GetHostMonitorLiveResponse, error) {
+	rsp, err := c.GetHostMonitorLive(ctx, fqdn, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetHostMonitorLiveResponse(rsp)
 }
 
 // GetRenderCurrentWithResponse request returning *GetRenderCurrentResponse
@@ -6673,6 +7320,39 @@ func ParseRenewClientResponse(rsp *http.Response) (*RenewClientResponse, error) 
 	return response, nil
 }
 
+// ParseListDnsProviderKindsResponse parses an HTTP response from a ListDnsProviderKindsWithResponse call
+func ParseListDnsProviderKindsResponse(rsp *http.Response) (*ListDnsProviderKindsResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ListDnsProviderKindsResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest DnsProviderKindList
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
 // ParseListDnsProvidersResponse parses an HTTP response from a ListDnsProvidersWithResponse call
 func ParseListDnsProvidersResponse(rsp *http.Response) (*ListDnsProvidersResponse, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
@@ -7083,6 +7763,131 @@ func ParseGetJobResponse(rsp *http.Response) (*GetJobResponse, error) {
 		}
 		response.JSON200 = &dest
 
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseGetMeResponse parses an HTTP response from a GetMeWithResponse call
+func ParseGetMeResponse(rsp *http.Response) (*GetMeResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetMeResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest Me
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseGetMonitorResponse parses an HTTP response from a GetMonitorWithResponse call
+func ParseGetMonitorResponse(rsp *http.Response) (*GetMonitorResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetMonitorResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest MonitorOverview
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseGetHostMonitorResponse parses an HTTP response from a GetHostMonitorWithResponse call
+func ParseGetHostMonitorResponse(rsp *http.Response) (*GetHostMonitorResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetHostMonitorResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest HostMonitor
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseGetHostMonitorLiveResponse parses an HTTP response from a GetHostMonitorLiveWithResponse call
+func ParseGetHostMonitorLiveResponse(rsp *http.Response) (*GetHostMonitorLiveResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetHostMonitorLiveResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
 		var dest Problem
 		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
@@ -7911,6 +8716,9 @@ type ServerInterface interface {
 	// (POST /clients/{name}/renew)
 	RenewClient(w http.ResponseWriter, r *http.Request, name Name)
 
+	// (GET /dns-provider-kinds)
+	ListDnsProviderKinds(w http.ResponseWriter, r *http.Request)
+
 	// (GET /dns-providers)
 	ListDnsProviders(w http.ResponseWriter, r *http.Request)
 
@@ -7949,6 +8757,18 @@ type ServerInterface interface {
 
 	// (GET /jobs/{id})
 	GetJob(w http.ResponseWriter, r *http.Request, id string)
+
+	// (GET /me)
+	GetMe(w http.ResponseWriter, r *http.Request)
+
+	// (GET /monitor)
+	GetMonitor(w http.ResponseWriter, r *http.Request)
+
+	// (GET /monitor/hosts/{fqdn})
+	GetHostMonitor(w http.ResponseWriter, r *http.Request, fqdn Fqdn)
+
+	// (GET /monitor/hosts/{fqdn}/live)
+	GetHostMonitorLive(w http.ResponseWriter, r *http.Request, fqdn Fqdn)
 
 	// (GET /render/current)
 	GetRenderCurrent(w http.ResponseWriter, r *http.Request)
@@ -8097,6 +8917,11 @@ func (_ Unimplemented) RenewClient(w http.ResponseWriter, r *http.Request, name 
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
+// (GET /dns-provider-kinds)
+func (_ Unimplemented) ListDnsProviderKinds(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
 // (GET /dns-providers)
 func (_ Unimplemented) ListDnsProviders(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNotImplemented)
@@ -8159,6 +8984,26 @@ func (_ Unimplemented) ListJobs(w http.ResponseWriter, r *http.Request, params L
 
 // (GET /jobs/{id})
 func (_ Unimplemented) GetJob(w http.ResponseWriter, r *http.Request, id string) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// (GET /me)
+func (_ Unimplemented) GetMe(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// (GET /monitor)
+func (_ Unimplemented) GetMonitor(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// (GET /monitor/hosts/{fqdn})
+func (_ Unimplemented) GetHostMonitor(w http.ResponseWriter, r *http.Request, fqdn Fqdn) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// (GET /monitor/hosts/{fqdn}/live)
+func (_ Unimplemented) GetHostMonitorLive(w http.ResponseWriter, r *http.Request, fqdn Fqdn) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -8728,6 +9573,26 @@ func (siw *ServerInterfaceWrapper) RenewClient(w http.ResponseWriter, r *http.Re
 	handler.ServeHTTP(w, r)
 }
 
+// ListDnsProviderKinds operation middleware
+func (siw *ServerInterfaceWrapper) ListDnsProviderKinds(w http.ResponseWriter, r *http.Request) {
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, MtlsScopes, []string{"viewer"})
+
+	r = r.WithContext(ctx)
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListDnsProviderKinds(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // ListDnsProviders operation middleware
 func (siw *ServerInterfaceWrapper) ListDnsProviders(w http.ResponseWriter, r *http.Request) {
 
@@ -9279,6 +10144,108 @@ func (siw *ServerInterfaceWrapper) GetJob(w http.ResponseWriter, r *http.Request
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.GetJob(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetMe operation middleware
+func (siw *ServerInterfaceWrapper) GetMe(w http.ResponseWriter, r *http.Request) {
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, MtlsScopes, []string{"viewer"})
+
+	r = r.WithContext(ctx)
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetMe(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetMonitor operation middleware
+func (siw *ServerInterfaceWrapper) GetMonitor(w http.ResponseWriter, r *http.Request) {
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, MtlsScopes, []string{"viewer"})
+
+	r = r.WithContext(ctx)
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetMonitor(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetHostMonitor operation middleware
+func (siw *ServerInterfaceWrapper) GetHostMonitor(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	// ------------- Path parameter "fqdn" -------------
+	var fqdn Fqdn
+
+	err = runtime.BindStyledParameterWithOptions("simple", "fqdn", chi.URLParam(r, "fqdn"), &fqdn, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "fqdn", Err: err})
+		return
+	}
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, MtlsScopes, []string{"viewer"})
+
+	r = r.WithContext(ctx)
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetHostMonitor(w, r, fqdn)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetHostMonitorLive operation middleware
+func (siw *ServerInterfaceWrapper) GetHostMonitorLive(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	// ------------- Path parameter "fqdn" -------------
+	var fqdn Fqdn
+
+	err = runtime.BindStyledParameterWithOptions("simple", "fqdn", chi.URLParam(r, "fqdn"), &fqdn, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "fqdn", Err: err})
+		return
+	}
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, MtlsScopes, []string{"viewer"})
+
+	r = r.WithContext(ctx)
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetHostMonitorLive(w, r, fqdn)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -10164,6 +11131,9 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 		r.Post(options.BaseURL+"/clients/{name}/renew", wrapper.RenewClient)
 	})
 	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/dns-provider-kinds", wrapper.ListDnsProviderKinds)
+	})
+	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/dns-providers", wrapper.ListDnsProviders)
 	})
 	r.Group(func(r chi.Router) {
@@ -10201,6 +11171,18 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/jobs/{id}", wrapper.GetJob)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/me", wrapper.GetMe)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/monitor", wrapper.GetMonitor)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/monitor/hosts/{fqdn}", wrapper.GetHostMonitor)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/monitor/hosts/{fqdn}/live", wrapper.GetHostMonitorLive)
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/render/current", wrapper.GetRenderCurrent)

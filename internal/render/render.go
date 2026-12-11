@@ -8,6 +8,7 @@ import (
 	"embed"
 	"encoding/hex"
 	"fmt"
+	"regexp"
 	"sort"
 	"strings"
 	"text/template"
@@ -62,7 +63,21 @@ type Input struct {
 	// CRSSetup ist der Inhalt von crs-setup.conf.example aus dem Image.
 	CRSSetup string
 	Paths    Paths
+	// Monitor aktiviert das Monitoring (nil = aus).
+	Monitor *Monitor
 }
+
+// Monitor: nginx meldet Zugriffe und Fehler per syslog an nrpd und bietet
+// stub_status auf einem lokalen Unix-Socket an.
+type Monitor struct {
+	Socket       string
+	StatusSocket string
+	// ErrorLog ist das Fehlerlog von nginx. Ein error_log auf http-Ebene ersetzt
+	// das globale, deshalb steht die Datei hier noch einmal.
+	ErrorLog string
+}
+
+var pathRe = regexp.MustCompile(`^/[A-Za-z0-9._/-]+$`)
 
 type common struct {
 	Paths
@@ -114,6 +129,16 @@ func Render(in Input) (map[string]string, error) {
 		"main.conf":                 "coraza/main.conf",
 	} {
 		if files[path], err = exec(name, c); err != nil {
+			return nil, err
+		}
+	}
+	if m := in.Monitor; m != nil {
+		for _, p := range []string{m.Socket, m.StatusSocket, m.ErrorLog} {
+			if !pathRe.MatchString(p) {
+				return nil, fmt.Errorf("ungueltiger Pfad fuer das Monitoring: %q", p)
+			}
+		}
+		if files["http.d/05-monitor.conf"], err = exec("05-monitor.conf", m); err != nil {
 			return nil, err
 		}
 	}

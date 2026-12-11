@@ -27,6 +27,8 @@ services:
       NRP_ACME_DIRECTORY: ${NRP_ACME_DIRECTORY:-https://acme-v02.api.letsencrypt.org/directory}
       NRP_ACME_EMAIL: ${NRP_ACME_EMAIL:-}
       NRP_ACME_DNS_RESOLVERS: ${NRP_ACME_DNS_RESOLVERS:-}   # DNS-01: Resolver fuer die Propagationspruefung
+      NRP_UI_ENABLED: ${NRP_UI_ENABLED:-false}              # WebUI unter https://<host>:8443/ui/
+      NRP_MONITOR_ENABLED: ${NRP_MONITOR_ENABLED:-}         # leer = wie NRP_UI_ENABLED
       NRP_LOG_LEVEL: ${NRP_LOG_LEVEL:-info}
     secrets:
       - nrp_master_key
