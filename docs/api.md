@@ -770,7 +770,7 @@ ncurl $API/status
 {
   "version": "v3.0.0",
   "mode": "service",
-  "nginx": {"running": true, "version": "1.30.6"},
+  "nginx": {"running": true, "version": "1.30.9"},
   "render": {"generation": 12, "pinned": false, "last_error": null},
   "hosts": {"total": 3, "active": 2, "pending_certificate": 1, "error": 0},
   "certificates": {"total": 2, "expiring_30d": 0, "next_expiry": "2027-02-17T09:06:33Z"},
