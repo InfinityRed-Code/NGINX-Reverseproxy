@@ -26,6 +26,7 @@ services:
       NRP_WG_PORT: ${NRP_WG_PORT:-51820}             # gilt beim Erststart; danach steht der Port in der DB
       NRP_ACME_DIRECTORY: ${NRP_ACME_DIRECTORY:-https://acme-v02.api.letsencrypt.org/directory}
       NRP_ACME_EMAIL: ${NRP_ACME_EMAIL:-}
+      NRP_ACME_DNS_RESOLVERS: ${NRP_ACME_DNS_RESOLVERS:-}   # DNS-01: Resolver fuer die Propagationspruefung
       NRP_LOG_LEVEL: ${NRP_LOG_LEVEL:-info}
     secrets:
       - nrp_master_key

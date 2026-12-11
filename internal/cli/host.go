@@ -22,6 +22,9 @@ func hostRow(w *tabwriter.Writer, h apigen.Host) {
 	cert := "-"
 	if h.Certificate != nil {
 		cert = h.Certificate.NotAfter.Local().Format("2006-01-02")
+		if h.Certificate.Name != h.Fqdn {
+			cert += " (" + h.Certificate.Name + ")"
+		}
 	}
 	fmt.Fprintf(w, "%s\t%s\t%d\t%s\t%s\t%s\t%s\n", h.Fqdn, up, h.ExternalPort, yesNo(h.Websockets), yesNo(h.Waf), h.Status, cert)
 }
@@ -58,7 +61,11 @@ func (a *app) printHost(h apigen.Host) error {
 			fmt.Fprintf(w, "Detail:\t%s\n", *h.StatusDetail)
 		}
 		if h.Certificate != nil {
-			fmt.Fprintf(w, "Zertifikat:\tbis %s (%s)\n", ts(&h.Certificate.NotAfter), h.Certificate.Issuer)
+			via := ""
+			if h.Certificate.Name != h.Fqdn {
+				via = ", " + h.Certificate.Name
+			}
+			fmt.Fprintf(w, "Zertifikat:\tbis %s (%s%s)\n", ts(&h.Certificate.NotAfter), h.Certificate.Issuer, via)
 		}
 		fmt.Fprintf(w, "Version:\t%d\n", h.Version)
 	})

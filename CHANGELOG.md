@@ -20,6 +20,10 @@ Umsetzung von [`rewrite.md`](rewrite.md). Die Python-CLI (bis 3.2.0) liegt unver
 - **Reconciler**: rendert Generationen, prüft sie mit `nginx -t` und einem Coraza-Regelcheck, schaltet atomar um,
   behält die letzten 10 für `nrp render rollback`. Ein von `nginx -t` abgelehnter Host blockiert andere Änderungen nicht.
 - **ACME mit lego** (HTTP-01 über einen globalen Port-80-Server, ARI, Worker-Pool, Retry) statt certbot.
+- **DNS-01 und Wildcard-Zertifikate**: DNS-Provider für IONOS, Cloudflare und Azure DNS (`nrp dns`, `/dns-providers`),
+  Zugangsdaten verschlüsselt. Zertifikate unter einer eingetragenen Zone laufen per DNS-01, sonst HTTP-01.
+  Wildcards (`nrp wildcard`, `/wildcards`) decken alle Hosts eine Ebene darunter und die Domain selbst ab; diese Hosts
+  erhalten kein eigenes Zertifikat. `NRP_ACME_DNS_RESOLVERS` für Split-Horizon-DNS. `nrp export`/`apply` enthalten Wildcards.
 - **WireGuard** über Netlink/wgctrl statt `wg-quick`; Site-Status aus dem Handshake; `nrp site rotate-psk`.
 - **CLI** in drei Modi: lokal per Unix-Socket (`docker exec`), remote per mTLS, offline direkt auf der Datenbank.
   Neu u. a. `host set`, `cert`, `job`, `render`, `settings`, `client`, `backup`, `export`/`apply`, `doctor`.

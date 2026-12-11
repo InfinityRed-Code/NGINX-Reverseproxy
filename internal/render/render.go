@@ -42,6 +42,9 @@ type Host struct {
 	// CertFingerprint leer = kein Zertifikat; der Host wird dann nicht gerendert
 	// (ACME laeuft ueber den globalen Port-80-Server).
 	CertFingerprint string
+	// CertDir ist das Zertifikatsverzeichnis unter Paths.CertsDir; leer = FQDN.
+	// Hosts unter einem Wildcard-Zertifikat teilen sich dessen Verzeichnis.
+	CertDir string
 }
 
 type Paths struct {
@@ -123,6 +126,9 @@ func Render(in Input) (map[string]string, error) {
 		if h.CertFingerprint == "" {
 			continue
 		}
+		if h.CertDir == "" {
+			h.CertDir = h.FQDN
+		}
 		if err := validateHost(h); err != nil {
 			return nil, err
 		}
@@ -150,6 +156,13 @@ func ensureNL(s string) string {
 func validateHost(h Host) error {
 	if err := domain.ValidateFQDN(h.FQDN); err != nil {
 		return err
+	}
+	if h.CertDir != h.FQDN {
+		// Sonst nur das Verzeichnis eines Wildcard-Zertifikats (domain.CertDirName).
+		base, ok := strings.CutPrefix(h.CertDir, domain.CertDirName(domain.WildcardPrefix))
+		if !ok || domain.ValidateFQDN(base) != nil {
+			return fmt.Errorf("%s: ungueltiges Zertifikatsverzeichnis %q", h.FQDN, h.CertDir)
+		}
 	}
 	if err := domain.ValidateUpstreamAddress(h.Address); err != nil {
 		return fmt.Errorf("%s: %w", h.FQDN, err)

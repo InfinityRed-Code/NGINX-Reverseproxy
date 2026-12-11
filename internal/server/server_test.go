@@ -22,6 +22,7 @@ import (
 
 	"github.com/getkin/kin-openapi/openapi3"
 
+	"github.com/SoftENGINE-IT/NGINX-Reverseproxy/internal/acme"
 	"github.com/SoftENGINE-IT/NGINX-Reverseproxy/internal/apigen"
 	"github.com/SoftENGINE-IT/NGINX-Reverseproxy/internal/audit"
 	"github.com/SoftENGINE-IT/NGINX-Reverseproxy/internal/auth"
@@ -252,7 +253,7 @@ func TestHostLifecycle(t *testing.T) {
 	var created apigen.HostCreated
 	r := e.want(e.do(operator, "POST", "/hosts", hostBody("App.Example.com.")), 201)
 	r.json(t, &created)
-	if created.Host.Fqdn != "app.example.com" || created.Host.Status != apigen.PendingCertificate || created.Job == nil ||
+	if created.Host.Fqdn != "app.example.com" || created.Host.Status != apigen.HostStatusPendingCertificate || created.Job == nil ||
 		created.Job.Kind != apigen.CertIssue || created.Host.ExternalPort != 443 || created.Host.Version != 1 {
 		t.Fatalf("angelegter Host: %s", r.body)
 	}
@@ -758,4 +759,121 @@ func TestTokenListener(t *testing.T) {
 	// Ohne Aktivierung liefern die Token-Endpunkte 409.
 	off := newEnv(t, nil)
 	off.want(off.do(local, "POST", "/tokens", map[string]any{"name": "ci", "role": "viewer"}), 409)
+}
+
+// ── DNS-Provider und Wildcards ──────────────────────────────────────────────
+
+func TestDNSProvidersAndWildcards(t *testing.T) {
+	e := newEnv(t, nil)
+	ctx := context.Background()
+	obj := func(kv ...any) map[string]any {
+		m := map[string]any{}
+		for i := 0; i+1 < len(kv); i += 2 {
+			m[kv[i].(string)] = kv[i+1]
+		}
+		return m
+	}
+	cf := obj("name", "cf", "provider", "cloudflare", "zones", []string{"Example.com."}, "secrets", obj("api_token", "geheim"))
+	e.want(e.do(operator, "POST", "/dns-providers", cf), 403)
+	var p apigen.DnsProvider
+	r := e.want(e.do(admin, "POST", "/dns-providers", cf), 201)
+	r.json(t, &p)
+	if bytes.Contains(r.body, []byte("geheim")) || strings.Join(p.Zones, ",") != "example.com" || strings.Join(p.SecretsSet, ",") != "api_token" {
+		t.Fatalf("angelegter DNS-Provider: %s", r.body)
+	}
+	if a := e.lastAudit(); a.Action != "dns_provider.create" || a.AfterJson == nil || strings.Contains(*a.AfterJson, "geheim") {
+		t.Errorf("Audit: %+v", a)
+	}
+	if row, _ := e.st.Read().GetDNSProvider(ctx, "cf"); bytes.Contains(row.SecretsEnc, []byte("geheim")) {
+		t.Error("Zugangsdaten unverschluesselt in der DB")
+	}
+	e.want(e.do(admin, "POST", "/dns-providers", cf), 409)
+	e.want(e.do(admin, "POST", "/dns-providers", obj("name", "io", "provider", "ionos", "zones", []string{"example.com"},
+		"secrets", obj("api_key", "a.b"))), 409) // Zone gehoert schon cf
+	e.want(e.do(admin, "POST", "/dns-providers", obj("name", "io", "provider", "ionos", "zones", []string{"example.org"})), 400)
+	e.want(e.do(admin, "POST", "/dns-providers", obj("name", "r53", "provider", "route53", "zones", []string{"example.org"})), 400)
+	e.want(e.do(admin, "POST", "/dns-providers", obj("name", "Bad Name", "provider", "ionos", "zones", []string{"example.org"},
+		"secrets", obj("api_key", "a.b"))), 400)
+
+	// Wildcards brauchen einen DNS-Provider fuer ihre Zone.
+	e.want(e.do(operator, "POST", "/wildcards", obj("name", "example.org")), 409)
+	var wc apigen.WildcardCreated
+	e.want(e.do(operator, "POST", "/wildcards", obj("name", "example.com")), 201).json(t, &wc)
+	if wc.Wildcard.Name != "*.example.com" || !wc.Wildcard.IncludeApex || wc.Job == nil || wc.Job.Resource != "*.example.com" ||
+		wc.Wildcard.DnsProvider == nil || *wc.Wildcard.DnsProvider != "cf" || wc.Wildcard.Status != apigen.WildcardStatusPendingCertificate {
+		t.Fatalf("angelegter Wildcard: %+v", wc)
+	}
+	e.want(e.do(operator, "POST", "/wildcards", obj("name", "*.example.com")), 409)
+	e.want(e.do(operator, "POST", "/wildcards", obj("name", "*.com")), 400)
+
+	// Hosts darunter fordern kein eigenes Zertifikat an, Hosts ausserhalb schon.
+	var hc apigen.HostCreated
+	e.want(e.do(operator, "POST", "/hosts", hostBody("app.example.com")), 201).json(t, &hc)
+	if hc.Job != nil || hc.Host.Status != apigen.HostStatusPendingCertificate {
+		t.Errorf("Host unter Wildcard: Job %v, Status %s", hc.Job, hc.Host.Status)
+	}
+	e.want(e.do(operator, "POST", "/hosts", hostBody("app.example.org")), 201).json(t, &hc)
+	if hc.Job == nil {
+		t.Error("Host ausserhalb des Wildcards ohne Zertifikatsjob")
+	}
+
+	// Mit ausgestelltem Wildcard-Zertifikat nutzt der Host dieses.
+	if err := e.st.Write(ctx, func(q *dbq.Queries) error {
+		chain, key := testutil.SelfSigned(t, "*.example.com", time.Now().Add(90*24*time.Hour))
+		_, err := acme.StoreCertificate(ctx, q, e.box, "*.example.com", chain, key, "acme", nil)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var h apigen.Host
+	e.want(e.do(viewer, "GET", "/hosts/app.example.com", nil), 200).json(t, &h)
+	if h.Certificate == nil || h.Certificate.Name != "*.example.com" {
+		t.Errorf("Zertifikat des Hosts: %+v", h.Certificate)
+	}
+	var w apigen.Wildcard
+	e.want(e.do(viewer, "GET", "/wildcards/*.example.com", nil), 200).json(t, &w)
+	if strings.Join(w.Hosts, ",") != "app.example.com" || w.Certificate == nil {
+		t.Errorf("Wildcard: %+v", w)
+	}
+	e.want(e.do(viewer, "GET", "/wildcards/%2A.example.com", nil), 200)
+	var c apigen.Certificate
+	e.want(e.do(viewer, "GET", "/certificates/%2A.example.com", nil), 200).json(t, &c)
+	if c.Names == nil || strings.Join(*c.Names, ",") != "*.example.com" {
+		t.Errorf("Namen im Zertifikat: %v", c.Names)
+	}
+	e.want(e.do(operator, "POST", "/certificates/app.example.com/renew", nil), 409)
+
+	// Provider und Zone bleiben, solange ein Wildcard sie braucht.
+	e.want(e.do(admin, "DELETE", "/dns-providers/cf", nil, "If-Match", "*"), 409)
+	e.want(e.do(admin, "PATCH", "/dns-providers/cf", obj("zones", []string{"example.net"}), "If-Match", "*"), 409)
+
+	// PATCH: Zone ergaenzen, zweites Token setzen und wieder entfernen; api_token bleibt.
+	e.want(e.do(admin, "PATCH", "/dns-providers/cf", obj("zones", []string{"example.com", "example.net"},
+		"secrets", obj("zone_token", "z")), "If-Match", `"1"`), 200).json(t, &p)
+	if strings.Join(p.Zones, ",") != "example.com,example.net" || strings.Join(p.SecretsSet, ",") != "api_token,zone_token" || p.Version != 2 {
+		t.Fatalf("nach PATCH: %+v", p)
+	}
+	e.want(e.do(admin, "PATCH", "/dns-providers/cf", `{"secrets":{"zone_token":null}}`, "If-Match", `"2"`), 200).json(t, &p)
+	if strings.Join(p.SecretsSet, ",") != "api_token" {
+		t.Errorf("zone_token nicht entfernt: %v", p.SecretsSet)
+	}
+	e.want(e.do(admin, "PATCH", "/dns-providers/cf", obj("provider", "ionos"), "If-Match", "*"), 400)
+	e.want(e.do(admin, "PATCH", "/dns-providers/cf", obj("secrets", obj("api_token", nil)), "If-Match", "*"), 400) // Pflichtfeld
+
+	// Wildcard entfernen: der Host darunter braucht wieder ein eigenes Zertifikat.
+	e.want(e.do(operator, "DELETE", "/wildcards/example.com", nil), 204)
+	if _, err := e.st.Read().GetCertificate(ctx, "*.example.com"); err == nil {
+		t.Error("Wildcard-Zertifikat nicht entfernt")
+	}
+	jl, _ := e.st.Read().ListJobs(ctx, dbq.ListJobsParams{Lim: 50})
+	reissued := false
+	for _, j := range jl {
+		reissued = reissued || (j.Resource == "app.example.com" && j.Kind == "cert_issue")
+	}
+	hs, _ := e.st.Read().GetHost(ctx, "app.example.com")
+	if !reissued || hs.Status != "pending_certificate" {
+		t.Errorf("Host nach Entfernen des Wildcards: Job %v, Status %s", reissued, hs.Status)
+	}
+	e.want(e.do(admin, "DELETE", "/dns-providers/cf", nil, "If-Match", "*"), 204)
+	e.want(e.do(viewer, "GET", "/dns-providers/cf", nil), 404)
 }

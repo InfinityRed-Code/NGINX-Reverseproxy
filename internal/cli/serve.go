@@ -152,7 +152,7 @@ func (a *app) serve(parent context.Context) error {
 	}
 	certs := &acme.Service{Store: c.store, Box: c.box, Log: log, OnChange: rec.Trigger, Notify: runner.Notify,
 		Issuer: &acme.LegoIssuer{Directory: cfg.ACMEDirectory, Email: email, Webroot: cfg.AcmeDir(),
-			CAFile: cfg.ACMECAFile, Store: c.store, Box: c.box}}
+			CAFile: cfg.ACMECAFile, DNSResolvers: cfg.ACMEDNSResolvers, Store: c.store, Box: c.box}}
 	runner.Handle(jobs.CertIssue, certs.HandleIssue)
 	runner.Handle(jobs.CertRenew, certs.HandleIssue)
 	runner.Handle(jobs.CertRevoke, certs.HandleRevoke)

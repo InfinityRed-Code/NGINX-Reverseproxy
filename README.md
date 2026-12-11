@@ -60,6 +60,12 @@ nrp host list | show FQDN | remove FQDN [--keep-cert] [--revoke]
 nrp cert list | show FQDN | renew FQDN [--wait] | remove FQDN [--revoke]
 nrp job list | show ID | wait ID
 
+# DNS-01 und Wildcard-Zertifikate (IONOS, Cloudflare, Azure)
+nrp dns add ionos --provider ionos --zone example.com --api-key -   # '-' fragt verdeckt ab bzw. liest stdin
+nrp dns list | show NAME | set NAME [--zone Z...] [--FELD WERT] | remove NAME
+nrp wildcard add example.com [--no-apex] [--wait]                  # *.example.com und example.com
+nrp wildcard list | show NAME | remove NAME [--revoke]
+
 # WAF: globaler Modus, pro Host per --waf
 nrp waf set on | detection-only | off
 nrp waf status
@@ -83,6 +89,29 @@ Ein Host ohne Zertifikat hat den Status `pending_certificate` und wird noch nich
 Ausstellung. Schlägt sie fehl, steht der Grund in `nrp host show` (`status_detail`) und im Job.
 
 Externe Ports ungleich 443 müssen zusätzlich in der `compose.yaml` unter `ports:` veröffentlicht werden.
+
+### DNS-01 und Wildcard-Zertifikate
+
+Standard ist HTTP-01 über Port 80. Ist für eine Zone ein DNS-Provider eingetragen, laufen alle Zertifikate darunter per
+DNS-01; das geht auch für Hosts, die aus dem Internet nicht erreichbar sind. Unterstützt sind IONOS, Cloudflare und
+Azure DNS; die Zugangsdaten liegen verschlüsselt in der Datenbank und werden nie ausgegeben.
+
+```bash
+docker exec -it nrp nrp dns add ionos --provider ionos --zone example.com --api-key -
+docker exec -it nrp nrp dns add cf --provider cloudflare --zone example.org --api-token -
+docker exec -it nrp nrp dns add azure --provider azure --zone example.de \
+  --tenant-id <TENANT> --client-id <APP> --client-secret - --subscription-id <SUB>
+docker exec -it nrp nrp wildcard add example.com --wait
+```
+
+Ein Wildcard (`*.example.com`) deckt alle Hosts genau eine Ebene darunter und `example.com` selbst ab. Diese Hosts
+erhalten kein eigenes Zertifikat und nutzen das Wildcard-Zertifikat; `nrp host list` zeigt es in der Zertifikatsspalte.
+Wird der Wildcard entfernt, erhalten die Hosts eigene Zertifikate und sind bis dahin nicht erreichbar.
+
+Benötigte Rechte: IONOS-API-Key aus developer.hosting.ionos.de; Cloudflare-Token mit *Zone · DNS · Edit*; bei Azure
+die Rolle *DNS Zone Contributor* für die App-Registrierung (oder `--auth-method managed_identity` auf einer Azure-VM).
+Bei Split-Horizon-DNS `NRP_ACME_DNS_RESOLVERS` auf öffentliche Resolver setzen. Details:
+[REST-API, DNS-Provider](docs/api.md#dns-provider).
 
 ### Unterschiede zur v2-CLI
 
@@ -133,6 +162,7 @@ curl --cacert nrp-ca.crt --cert alice.crt --key alice.key https://127.0.0.1:8443
 | `NRP_ACME_DIRECTORY` | Let's Encrypt | ACME-Verzeichnis (Staging, interne CA) |
 | `NRP_ACME_EMAIL` | – | Kontakt des ACME-Accounts (optional) |
 | `NRP_ACME_CA_FILE` | – | Zusätzliches Root-Zertifikat für interne ACME-CAs |
+| `NRP_ACME_DNS_RESOLVERS` | System | Resolver für die DNS-01-Propagationsprüfung, z. B. `1.1.1.1,8.8.8.8` |
 | `NRP_API_TOKENS_ENABLED`, `NRP_API_TOKEN_LISTEN` | `false`, – | Optionaler Token-Listener |
 | `NRP_METRICS_LISTEN` | – | Prometheus-Metriken unter `/metrics` |
 | `NRP_CROWDSEC_LAPI_URL` | – | Erreichbarkeit von CrowdSec in `nrp status` |

@@ -3,11 +3,13 @@ package acme_test
 import (
 	"context"
 	"errors"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/SoftENGINE-IT/NGINX-Reverseproxy/internal/acme"
+	"github.com/SoftENGINE-IT/NGINX-Reverseproxy/internal/dnsprov"
 	"github.com/SoftENGINE-IT/NGINX-Reverseproxy/internal/domain"
 	"github.com/SoftENGINE-IT/NGINX-Reverseproxy/internal/jobs"
 	"github.com/SoftENGINE-IT/NGINX-Reverseproxy/internal/store"
@@ -24,10 +26,13 @@ type fakeIssuer struct {
 	renewAt  *time.Time
 	active   int
 	maxPar   int
+	requests []acme.Request
 }
 
-func (f *fakeIssuer) Obtain(_ context.Context, fqdn string) (*acme.Issued, error) {
+func (f *fakeIssuer) Obtain(_ context.Context, req acme.Request) (*acme.Issued, error) {
+	fqdn := req.Name
 	f.mu.Lock()
+	f.requests = append(f.requests, req)
 	f.active++
 	f.maxPar = max(f.maxPar, f.active)
 	fail := f.failures[fqdn] > 0
@@ -283,4 +288,178 @@ func TestStoreCertificateRejectsWrongName(t *testing.T) {
 	if err == nil {
 		t.Fatal("Zertifikat fuer einen anderen Namen wurde gespeichert")
 	}
+}
+
+// addDNS traegt einen DNS-Provider mit Zonen direkt in die DB ein.
+func (e *env) addDNS(t *testing.T, ctx context.Context, name, kind string, sec map[string]string, zones ...string) {
+	t.Helper()
+	err := e.st.Write(ctx, func(q *dbq.Queries) error {
+		enc, err := dnsprov.Seal(e.svc.Box, sec)
+		if err != nil {
+			return err
+		}
+		now := store.Now()
+		if err := q.InsertDNSProvider(ctx, dbq.InsertDNSProviderParams{Name: name, Provider: kind, ConfigJson: "{}",
+			SecretsEnc: enc, CreatedAt: now, UpdatedAt: now}); err != nil {
+			return err
+		}
+		for _, z := range zones {
+			if err := q.InsertDNSZone(ctx, dbq.InsertDNSZoneParams{Zone: z, Provider: name}); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func (e *env) addWildcard(t *testing.T, ctx context.Context, name string, apex bool) string {
+	t.Helper()
+	var id string
+	err := e.st.Write(ctx, func(q *dbq.Queries) error {
+		now := store.Now()
+		a := int64(0)
+		if apex {
+			a = 1
+		}
+		if err := q.InsertWildcard(ctx, dbq.InsertWildcardParams{Name: name, IncludeApex: a, Status: domain.HostPending,
+			CreatedAt: now, UpdatedAt: now}); err != nil {
+			return err
+		}
+		j, err := jobs.Enqueue(ctx, q, jobs.CertIssue, name, "test")
+		id = j.ID
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.runner.Notify()
+	return id
+}
+
+func (e *env) request(t *testing.T, name string) acme.Request {
+	t.Helper()
+	e.iss.mu.Lock()
+	defer e.iss.mu.Unlock()
+	for _, r := range e.iss.requests {
+		if r.Name == name {
+			return r
+		}
+	}
+	t.Fatalf("keine Ausstellung fuer %s", name)
+	return acme.Request{}
+}
+
+func TestChallengeFollowsDNSZones(t *testing.T) {
+	e, ctx := newEnv(t)
+	e.addDNS(t, ctx, "cf", "cloudflare", map[string]string{"api_token": "tok"}, "example.com")
+	e.addDNS(t, ctx, "ionos", "ionos", map[string]string{"api_key": "pre.key"}, "intern.example.com")
+	for _, n := range []string{"app.example.com", "db.intern.example.com", "app.example.org"} {
+		e.waitJob(t, ctx, e.addHost(t, ctx, n, true), jobs.Succeeded)
+	}
+	if r := e.request(t, "app.example.com"); r.DNS == nil || r.DNS.Provider != "cf" || r.DNS.Kind != "cloudflare" ||
+		r.DNS.Secrets["api_token"] != "tok" || len(r.Domains) != 1 {
+		t.Errorf("app.example.com: %+v %+v", r, r.DNS)
+	}
+	// Die laengste Zone gewinnt.
+	if r := e.request(t, "db.intern.example.com"); r.DNS == nil || r.DNS.Provider != "ionos" {
+		t.Errorf("db.intern.example.com: %+v", r.DNS)
+	}
+	if r := e.request(t, "app.example.org"); r.DNS != nil || r.Challenge() != "http-01" {
+		t.Errorf("app.example.org sollte HTTP-01 nutzen: %+v", r.DNS)
+	}
+	last, _ := e.st.Read().LastAuditEntry(ctx)
+	if last.AfterJson == nil || !strings.Contains(*last.AfterJson, `"challenge"`) {
+		t.Errorf("Challenge fehlt im Audit: %v", last.AfterJson)
+	}
+}
+
+func TestWildcardIssueActivatesCoveredHosts(t *testing.T) {
+	e, ctx := newEnv(t)
+	e.addDNS(t, ctx, "cf", "cloudflare", map[string]string{"api_token": "tok"}, "example.com")
+	// Hosts unter dem Wildcard warten (pending, ein frueherer ACME-Fehler) bzw. liegen ausserhalb.
+	e.addHost(t, ctx, "app.example.com", false)
+	e.addHost(t, ctx, "old.example.com", false)
+	e.addHost(t, ctx, "deep.a.example.com", false)
+	_ = e.st.Write(ctx, func(q *dbq.Queries) error {
+		d := "ACME: timeout"
+		return q.SetHostStatus(ctx, dbq.SetHostStatusParams{Status: domain.HostError, StatusDetail: &d, Fqdn: "old.example.com"})
+	})
+	id := e.addWildcard(t, ctx, "*.example.com", true)
+	e.waitJob(t, ctx, id, jobs.Succeeded)
+
+	r := e.request(t, "*.example.com")
+	if r.DNS == nil || r.DNS.Provider != "cf" || strings.Join(r.Domains, ",") != "*.example.com,example.com" {
+		t.Fatalf("Wildcard-Ausstellung: %+v", r)
+	}
+	q := e.st.Read()
+	if w, _ := q.GetWildcard(ctx, "*.example.com"); w.Status != domain.HostActive {
+		t.Errorf("Wildcard-Status %s", w.Status)
+	}
+	for fqdn, want := range map[string]string{"app.example.com": domain.HostActive, "old.example.com": domain.HostActive,
+		"deep.a.example.com": domain.HostPending} {
+		if h, _ := q.GetHost(ctx, fqdn); h.Status != want {
+			t.Errorf("%s: Status %s, erwartet %s", fqdn, h.Status, want)
+		}
+	}
+	if c, err := q.GetCertificate(ctx, "*.example.com"); err != nil || c.Source != "acme" {
+		t.Fatalf("Wildcard-Zertifikat: %+v %v", c, err)
+	}
+
+	// Schedule: nur der Host ausserhalb braucht ein eigenes Zertifikat.
+	if err := e.svc.Schedule(ctx); err != nil {
+		t.Fatal(err)
+	}
+	all, _ := q.ListJobs(ctx, dbq.ListJobsParams{Lim: 50})
+	var queued []string
+	for _, j := range all {
+		if j.ID != id {
+			queued = append(queued, j.Resource)
+			e.waitJob(t, ctx, j.ID, jobs.Succeeded)
+		}
+	}
+	if strings.Join(queued, ",") != "deep.a.example.com" {
+		t.Errorf("eingereiht: %v", queued)
+	}
+	// Ein Job fuer einen abgedeckten Host stellt nichts aus.
+	e.waitJob(t, ctx, e.enqueue(t, ctx, jobs.CertIssue, "app.example.com"), jobs.Succeeded)
+	e.iss.mu.Lock()
+	defer e.iss.mu.Unlock()
+	if n := e.iss.issued["app.example.com"]; n != 0 {
+		t.Errorf("abgedeckter Host hat %d eigene(s) Zertifikat(e) erhalten", n)
+	}
+}
+
+func TestWildcardWithoutDNSProviderFails(t *testing.T) {
+	e, ctx := newEnv(t)
+	id := e.addWildcard(t, ctx, "*.example.net", false)
+	j := e.waitJob(t, ctx, id, jobs.Failed)
+	if j.Error == nil || !strings.Contains(*j.Error, "DNS-Provider") {
+		t.Errorf("Fehler: %v", j.Error)
+	}
+	w, _ := e.st.Read().GetWildcard(ctx, "*.example.net")
+	if w.Status != domain.HostError || w.StatusDetail == nil || !strings.HasPrefix(*w.StatusDetail, "ACME: ") {
+		t.Errorf("Wildcard nach Fehler: %s %v", w.Status, w.StatusDetail)
+	}
+	e.iss.mu.Lock()
+	defer e.iss.mu.Unlock()
+	if len(e.iss.requests) != 0 {
+		t.Error("ohne DNS-Provider darf keine Ausstellung starten")
+	}
+}
+
+func (e *env) enqueue(t *testing.T, ctx context.Context, kind, resource string) string {
+	t.Helper()
+	var id string
+	if err := e.st.Write(ctx, func(q *dbq.Queries) error {
+		j, err := jobs.Enqueue(ctx, q, kind, resource, "test")
+		id = j.ID
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	e.runner.Notify()
+	return id
 }

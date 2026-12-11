@@ -4,7 +4,7 @@ Vollständige Referenz aller Endpunkte mit Beispielen. Der maschinenlesbare Vert
 [`api/openapi.yaml`](../api/openapi.yaml); bei Abweichungen gilt die Spezifikation.
 
 - [Grundlagen](#grundlagen): Verbindung, Authentifizierung, Rollen, Fehler, ETag, Idempotenz, Paginierung
-- [Hosts](#hosts) · [Zertifikate](#zertifikate) · [Jobs](#jobs)
+- [Hosts](#hosts) · [Zertifikate](#zertifikate) · [Wildcards](#wildcards) · [DNS-Provider](#dns-provider) · [Jobs](#jobs)
 - [Sites (WireGuard)](#sites-wireguard)
 - [WAF](#waf) · [Settings](#settings) · [Status](#status)
 - [Render](#render): Konfiguration, Generationen, Rollback
@@ -70,8 +70,9 @@ Rollen sind aufsteigend: `viewer` < `operator` < `admin`. Die Mindestrolle steht
 
 | Darf | viewer | operator | admin |
 |---|:-:|:-:|:-:|
-| Hosts, Sites, Zertifikate, Status, Jobs, WAF, Settings, CA lesen | ✓ | ✓ | ✓ |
-| Hosts anlegen/ändern/löschen, Zertifikate erneuern | | ✓ | ✓ |
+| Hosts, Sites, Zertifikate, Wildcards, DNS-Provider (ohne Zugangsdaten), Status, Jobs, WAF, Settings, CA lesen | ✓ | ✓ | ✓ |
+| Hosts anlegen/ändern/löschen, Zertifikate erneuern, Wildcards anfordern/entfernen | | ✓ | ✓ |
+| DNS-Provider verwalten (Zugangsdaten) | | | ✓ |
 | Sites verwalten, Install-Script abrufen | | | ✓ |
 | WAF-Modus und -Regeln, Settings | | | ✓ |
 | Zertifikate entfernen/widerrufen | | | ✓ |
@@ -197,10 +198,12 @@ Ein Host ist ein Reverse-Proxy-Eintrag: öffentlicher Name → Upstream.
 | `acme_email` | string \| null | Kontakt, nur informativ |
 | `status` | nur lesen | `pending_certificate`, `active` oder `error` |
 | `status_detail` | nur lesen | Fehlergrund bei `error` (ACME-Fehler oder Ablehnung durch `nginx -t`) |
-| `certificate` | nur lesen | `{not_after, issuer}` oder `null` |
+| `certificate` | nur lesen | `{name, not_after, issuer}` oder `null`. `name` ist der FQDN oder bei einem [Wildcard](#wildcards) z. B. `*.example.com` |
 | `version` | nur lesen | Zähler für `If-Match` |
 
-Ein Host mit `pending_certificate` wird noch nicht ausgeliefert; die ACME-Challenge läuft über einen globalen Port-80-Server.
+Ein Host mit `pending_certificate` wird noch nicht ausgeliefert. Die ACME-Challenge läuft über einen globalen Port-80-Server
+(HTTP-01) oder, wenn für die Zone ein [DNS-Provider](#dns-provider) eingetragen ist, per DNS-01. Deckt ein
+[Wildcard](#wildcards) den Host ab, nutzt er dessen Zertifikat und fordert kein eigenes an.
 Lehnt `nginx -t` die Konfiguration eines Hosts ab (z. B. nicht auflösbarer Upstream-Hostname), erhält er `error` und wird
 ausgelassen, bis er geändert wird. Alle anderen Hosts werden weiter angewendet.
 
@@ -226,7 +229,7 @@ ncurl "$API/hosts?limit=50"
       "acme_email": null,
       "status": "active",
       "status_detail": null,
-      "certificate": {"not_after": "2027-02-17T10:06:33Z", "issuer": "Let's Encrypt"},
+      "certificate": {"name": "app.example.com", "not_after": "2027-02-17T10:06:33Z", "issuer": "Let's Encrypt"},
       "version": 1,
       "created_at": "2026-11-19T10:06:33.968Z",
       "updated_at": "2026-11-19T10:06:33.968Z"
@@ -372,8 +375,12 @@ ncurl -i -X DELETE -H 'If-Match: *' "$API/hosts/app.example.com?revoke=true"
 
 ## Zertifikate
 
-Zertifikate werden per ACME (HTTP-01) ausgestellt und automatisch erneuert: zum von der CA vorgeschlagenen Zeitpunkt (ARI),
+Zertifikate werden per ACME ausgestellt und automatisch erneuert: zum von der CA vorgeschlagenen Zeitpunkt (ARI),
 sonst sobald ein Drittel der Laufzeit übrig ist. Private Schlüssel verlassen den Dienst nie über die API.
+
+Die Challenge richtet sich nach dem Namen: liegt er in einer Zone eines [DNS-Providers](#dns-provider), läuft DNS-01,
+sonst HTTP-01. Die Challenge steht im Audit-Eintrag der Ausstellung (`challenge`). Zertifikate von [Wildcards](#wildcards)
+heißen wie der Wildcard, z. B. `*.example.com`; in Pfaden `*` roh oder als `%2A` angeben.
 
 ### GET /certificates
 
@@ -394,7 +401,8 @@ ncurl $API/certificates
       "issuer": "Let's Encrypt",
       "source": "acme",
       "updated_at": "2026-11-19T10:06:40.120Z",
-      "days_left": 89
+      "days_left": 89,
+      "names": ["app.example.com"]
     }
   ]
 }
@@ -429,8 +437,8 @@ Der Body ist der Job (`kind: cert_renew`, `status: queued`). Nach dem Erfolg lä
 
 | Fehler | Grund |
 |---|---|
-| `404` | Host existiert nicht |
-| `409` | Für den Namen läuft bereits ein Zertifikatsjob |
+| `404` | Host bzw. Wildcard existiert nicht |
+| `409` | Für den Namen läuft bereits ein Zertifikatsjob, oder der Host nutzt ein Wildcard-Zertifikat (dann dieses erneuern) |
 
 ### DELETE /certificates/{fqdn}
 
@@ -438,12 +446,178 @@ Entfernt ein Zertifikat. Rolle: `admin`.
 
 | Aufruf | Antwort | Wirkung |
 |---|---|---|
-| ohne Parameter | `204` | Zertifikat sofort entfernt. Ein noch vorhandener Host fällt auf `pending_certificate` zurück |
+| ohne Parameter | `204` | Zertifikat sofort entfernt. Hosts, die es genutzt haben, fallen auf `pending_certificate` zurück; ein Wildcard wird bei der nächsten Planung neu ausgestellt |
 | `?revoke=true` | `202` + Job | Widerruf bei der CA als Job `cert_revoke`, danach Entfernung |
 
 ```bash
 ncurl -i -X DELETE "$API/certificates/app.example.com?revoke=true"
 ```
+
+---
+
+## Wildcards
+
+Ein Wildcard fordert ein Zertifikat für `*.example.com` an, standardmäßig zusammen mit `example.com` (`include_apex`).
+Es deckt alle Hosts **genau eine Ebene** unter der Domain ab (`app.example.com`, nicht `a.b.example.com`) und mit
+`include_apex` die Domain selbst. Diese Hosts fordern kein eigenes Zertifikat an und nutzen das Wildcard-Zertifikat,
+sobald es ausgestellt ist; ein noch gültiges eigenes Zertifikat gilt bis dahin weiter.
+
+Wildcard-Zertifikate gibt es nur per DNS-01: für die Zone muss ein [DNS-Provider](#dns-provider) eingetragen sein.
+
+| Feld | Typ | Beschreibung |
+|---|---|---|
+| `name` | string | `*.example.com`. `example.com` wird als `*.example.com` gelesen |
+| `include_apex` | bool | Die Domain selbst ins Zertifikat aufnehmen, Standard `true`. Unveränderlich |
+| `dns_provider` | nur lesen | DNS-Provider der Zone |
+| `status` | nur lesen | `pending_certificate`, `active` oder `error` |
+| `status_detail` | nur lesen | Fehlergrund bei `error` |
+| `certificate` | nur lesen | `{name, not_after, issuer}` oder `null` |
+| `hosts` | nur lesen | Hosts, die das Zertifikat nutzen |
+
+### GET /wildcards
+
+Alle Wildcards. Rolle: `viewer`.
+
+```bash
+ncurl $API/wildcards
+```
+
+```json
+{
+  "items": [
+    {
+      "name": "*.example.com",
+      "include_apex": true,
+      "dns_provider": "ionos",
+      "status": "active",
+      "status_detail": null,
+      "certificate": {"name": "*.example.com", "not_after": "2027-03-11T08:12:40Z", "issuer": "Let's Encrypt"},
+      "hosts": ["app.example.com", "example.com", "wiki.example.com"],
+      "created_at": "2026-12-11T08:11:02.311Z",
+      "updated_at": "2026-12-11T08:12:47.905Z"
+    }
+  ]
+}
+```
+
+### POST /wildcards
+
+Fordert einen Wildcard an und startet den Job `cert_issue`. Rolle: `operator`. Header: `Idempotency-Key` (optional).
+
+```bash
+ncurl -X POST -H 'Content-Type: application/json' -d '{"name": "*.example.com"}' $API/wildcards
+```
+
+Antwort `201` mit `{wildcard, job}`, `Location` zeigt auf den Job. Die Ausstellung wartet, bis der TXT-Record bei den
+autoritativen Nameservern sichtbar ist; das dauert je nach Provider einige Minuten.
+
+| Fehler | Grund |
+|---|---|
+| `400` | Ungültiger Name (z. B. `*.com`) |
+| `409` | Wildcard existiert bereits, oder für die Zone ist kein DNS-Provider eingetragen |
+
+### GET /wildcards/{name}
+
+Ein Wildcard. Rolle: `viewer`. `{name}` als `*.example.com`, `%2A.example.com` oder `example.com`.
+
+### DELETE /wildcards/{name}
+
+Entfernt den Wildcard und sein Zertifikat. Rolle: `operator`.
+
+| Aufruf | Antwort | Wirkung |
+|---|---|---|
+| ohne Parameter | `204` | Zertifikat sofort entfernt |
+| `?revoke=true` | `202` + Job | Widerruf bei der CA als Job `cert_revoke`, danach Entfernung |
+
+Hosts darunter ohne eigenes gültiges Zertifikat fallen auf `pending_certificate` zurück und erhalten sofort einen Job
+`cert_issue`. **Bis ihre Zertifikate ausgestellt sind, werden sie nicht ausgeliefert.**
+
+---
+
+## DNS-Provider
+
+Ein DNS-Provider-Eintrag hält die Zugangsdaten für die DNS-01-Challenge und die Zonen, für die er zuständig ist. Jede
+Zone gehört genau einem Eintrag; liegt ein Name in mehreren Zonen (`example.com` und `intern.example.com`), gilt die
+längste. Zugangsdaten (`secrets`) werden verschlüsselt gespeichert und nie ausgegeben, auch nicht im Audit-Log; die
+API zeigt nur, welche gesetzt sind (`secrets_set`).
+
+| Provider | `config` | `secrets` |
+|---|---|---|
+| `ionos` | – | `api_key` (Pflicht): API-Key aus developer.hosting.ionos.de, Format `<präfix>.<geheimnis>` |
+| `cloudflare` | – | `api_token` (Pflicht): Token mit *Zone · DNS · Edit*; `zone_token`: optionales Token mit *Zone · Zone · Read* |
+| `azure` | `auth_method` (`client_secret` \| `managed_identity`, Standard `client_secret`), `tenant_id`, `client_id`, `subscription_id`, `resource_group`, `environment` (`public` \| `china` \| `usgovernment`), `private_zone` (`true` \| `false`) | `client_secret` |
+
+Bei Azure braucht die App-Registrierung bzw. Managed Identity die Rolle *DNS Zone Contributor* auf der Zone oder der
+Ressourcengruppe. Mit `client_secret` sind `tenant_id`, `client_id` und `client_secret` Pflicht; `subscription_id` und
+`resource_group` schränken die Suche nach der Zone ein.
+
+nrpd braucht ausgehend HTTPS zur API des Providers und DNS (Port 53) zu den autoritativen Nameservern der Zone. Bei
+Split-Horizon-DNS sieht der interne Resolver den TXT-Record nicht; dann `NRP_ACME_DNS_RESOLVERS` auf öffentliche
+Resolver setzen (z. B. `1.1.1.1,8.8.8.8`).
+
+### GET /dns-providers
+
+Alle Einträge ohne Zugangsdaten. Rolle: `viewer`.
+
+```json
+{
+  "items": [
+    {
+      "name": "ionos",
+      "provider": "ionos",
+      "zones": ["example.com", "example.de"],
+      "config": {},
+      "secrets_set": ["api_key"],
+      "version": 1,
+      "created_at": "2026-12-11T08:10:12.004Z",
+      "updated_at": "2026-12-11T08:10:12.004Z"
+    }
+  ]
+}
+```
+
+### POST /dns-providers
+
+Legt einen Eintrag an. Rolle: `admin`. Die Pflichtfelder des Providers werden sofort geprüft, die Zugangsdaten selbst
+erst bei der ersten Ausstellung.
+
+```bash
+ncurl -X POST -H 'Content-Type: application/json' -d '{
+  "name": "azure",
+  "provider": "azure",
+  "zones": ["example.org"],
+  "config": {"tenant_id": "…", "client_id": "…", "subscription_id": "…"},
+  "secrets": {"client_secret": "…"}
+}' $API/dns-providers
+```
+
+| Fehler | Grund |
+|---|---|
+| `400` | Unbekannter Provider, unbekanntes Feld, Pflichtfeld fehlt, ungültige Zone oder ungültiger Name |
+| `409` | Name existiert bereits, oder eine Zone gehört schon zu einem anderen Eintrag |
+
+### GET /dns-providers/{name}
+
+Ein Eintrag mit `ETag`. Rolle: `viewer`.
+
+### PATCH /dns-providers/{name}
+
+JSON Merge Patch, `If-Match` erforderlich. Rolle: `admin`. `zones` ersetzt die Liste. In `config` und `secrets` setzt
+ein Wert das Feld und `null` entfernt es; nicht genannte Zugangsdaten bleiben erhalten. `name` und `provider` sind
+unveränderlich.
+
+```bash
+# API-Token rotieren
+ncurl -X PATCH -H 'Content-Type: application/merge-patch+json' -H 'If-Match: "1"' \
+  -d '{"secrets": {"api_token": "…"}}' $API/dns-providers/cloudflare
+```
+
+`409`, wenn danach ein Wildcard keinen DNS-Provider mehr hätte.
+
+### DELETE /dns-providers/{name}
+
+Entfernt den Eintrag, `If-Match` erforderlich. Rolle: `admin`. Hosts seiner Zonen nutzen bei der nächsten Erneuerung
+wieder HTTP-01. `409`, solange ein Wildcard die Zone braucht.
 
 ---
 
@@ -1237,6 +1411,15 @@ ncurl -X POST $API/render/reconcile
 | GET | `/certificates/{fqdn}` | viewer | Zertifikat mit Kette |
 | POST | `/certificates/{fqdn}/renew` | operator | Erneuerung erzwingen |
 | DELETE | `/certificates/{fqdn}` | admin | Zertifikat entfernen (`revoke`) |
+| GET | `/wildcards` | viewer | Wildcards auflisten |
+| POST | `/wildcards` | operator | Wildcard-Zertifikat anfordern |
+| GET | `/wildcards/{name}` | viewer | Wildcard lesen |
+| DELETE | `/wildcards/{name}` | operator | Wildcard entfernen (`revoke`) |
+| GET | `/dns-providers` | viewer | DNS-Provider auflisten (ohne Zugangsdaten) |
+| POST | `/dns-providers` | admin | DNS-Provider anlegen |
+| GET | `/dns-providers/{name}` | viewer | DNS-Provider lesen (ETag) |
+| PATCH | `/dns-providers/{name}` | admin | Zonen, Konfiguration, Zugangsdaten ändern |
+| DELETE | `/dns-providers/{name}` | admin | DNS-Provider entfernen |
 | GET | `/jobs` | viewer | Jobs auflisten (`status`) |
 | GET | `/jobs/{id}` | viewer | Job lesen |
 | GET | `/sites` | viewer | Sites auflisten |

@@ -69,6 +69,21 @@ type Certificate struct {
 	UpdatedAt  string
 }
 
+type DnsProvider struct {
+	Name       string
+	Provider   string
+	ConfigJson string
+	SecretsEnc []byte
+	Version    int64
+	CreatedAt  string
+	UpdatedAt  string
+}
+
+type DnsZone struct {
+	Zone     string
+	Provider string
+}
+
 type Host struct {
 	Fqdn              string
 	UpstreamScheme    string
@@ -159,4 +174,13 @@ type WgHub struct {
 	ListenPort    int64
 	Address       string
 	OverlayCidr   string
+}
+
+type Wildcard struct {
+	Name         string
+	IncludeApex  int64
+	Status       string
+	StatusDetail *string
+	CreatedAt    string
+	UpdatedAt    string
 }

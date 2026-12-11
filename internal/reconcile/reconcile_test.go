@@ -381,3 +381,61 @@ func TestWireGuardDesiredState(t *testing.T) {
 }
 
 var _ reconcile.Nginx = (*nginx.Controller)(nil)
+
+func TestHostsShareWildcardCertificate(t *testing.T) {
+	e := newEnv(t, nil)
+	ctx := context.Background()
+	e.addHost("app.example.com", "192.168.1.10", false, false)
+	e.addHost("api.example.com", "192.168.1.11", false, true) // eigenes Zertifikat, Wildcard hat Vorrang
+	e.addHost("deep.a.example.com", "192.168.1.12", false, false)
+	if err := e.st.Write(ctx, func(q *dbq.Queries) error {
+		now := store.Now()
+		if err := q.InsertWildcard(ctx, dbq.InsertWildcardParams{Name: "*.example.com", IncludeApex: 1, Status: domain.HostActive,
+			CreatedAt: now, UpdatedAt: now}); err != nil {
+			return err
+		}
+		chain, key := testutil.SelfSigned(e.t, "*.example.com", time.Now().Add(72*time.Hour))
+		_, err := acme.StoreCertificate(ctx, q, e.box, "*.example.com", chain, key, "acme", nil)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	e.reconcile(false)
+	for _, fqdn := range []string{"app.example.com", "api.example.com"} {
+		conf := e.current("http.d/host-" + fqdn + ".conf")
+		if !strings.Contains(conf, "ssl_certificate "+e.cfg.CertsDir()+"/_wildcard.example.com/fullchain.pem;") {
+			t.Errorf("%s nutzt nicht das Wildcard-Zertifikat:\n%s", fqdn, conf)
+		}
+		if s, _ := e.status(fqdn); s != domain.HostActive {
+			t.Errorf("%s: Status %s", fqdn, s)
+		}
+	}
+	if e.current("http.d/host-deep.a.example.com.conf") != "" {
+		t.Error("Host zwei Ebenen tiefer wurde mit dem Wildcard gerendert")
+	}
+	if _, err := os.Stat(filepath.Join(e.cfg.CertsDir(), "_wildcard.example.com", "privkey.pem")); err != nil {
+		t.Errorf("Wildcard-Schluessel nicht materialisiert: %v", err)
+	}
+	// Das eigene Zertifikat von api.example.com wird nicht gebraucht und nicht abgelegt.
+	if _, err := os.Stat(filepath.Join(e.cfg.CertsDir(), "api.example.com")); !os.IsNotExist(err) {
+		t.Errorf("ungenutztes Zertifikatsverzeichnis: %v", err)
+	}
+
+	// Ohne Wildcard faellt api.example.com auf sein eigenes Zertifikat zurueck, app.example.com faellt heraus.
+	if err := e.st.Write(ctx, func(q *dbq.Queries) error {
+		_, err := q.DeleteWildcard(ctx, "*.example.com")
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	e.reconcile(false)
+	if conf := e.current("http.d/host-api.example.com.conf"); !strings.Contains(conf, "/api.example.com/fullchain.pem;") {
+		t.Errorf("api.example.com ohne Wildcard:\n%s", conf)
+	}
+	if e.current("http.d/host-app.example.com.conf") != "" {
+		t.Error("app.example.com ohne Zertifikat wurde gerendert")
+	}
+	if _, err := os.Stat(filepath.Join(e.cfg.CertsDir(), "_wildcard.example.com")); !os.IsNotExist(err) {
+		t.Errorf("Wildcard-Verzeichnis nicht aufgeraeumt: %v", err)
+	}
+}

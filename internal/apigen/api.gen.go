@@ -44,6 +44,13 @@ const (
 	Imported CertificateSource = "imported"
 )
 
+// Defines values for DnsProviderKind.
+const (
+	Azure      DnsProviderKind = "azure"
+	Cloudflare DnsProviderKind = "cloudflare"
+	Ionos      DnsProviderKind = "ionos"
+)
+
 // Defines values for GenerationStatus.
 const (
 	Applied    GenerationStatus = "applied"
@@ -53,9 +60,9 @@ const (
 
 // Defines values for HostStatus.
 const (
-	Active             HostStatus = "active"
-	Error              HostStatus = "error"
-	PendingCertificate HostStatus = "pending_certificate"
+	HostStatusActive             HostStatus = "active"
+	HostStatusError              HostStatus = "error"
+	HostStatusPendingCertificate HostStatus = "pending_certificate"
 )
 
 // Defines values for JobKind.
@@ -111,6 +118,13 @@ const (
 	DetectionOnly WafMode = "DetectionOnly"
 	Off           WafMode = "Off"
 	On            WafMode = "On"
+)
+
+// Defines values for WildcardStatus.
+const (
+	WildcardStatusActive             WildcardStatus = "active"
+	WildcardStatusError              WildcardStatus = "error"
+	WildcardStatusPendingCertificate WildcardStatus = "pending_certificate"
 )
 
 // Defines values for ListJobsParamsStatus.
@@ -244,10 +258,13 @@ type Certificate struct {
 	AriRenewAt *time.Time `json:"ari_renew_at"`
 
 	// ChainPem Nur in der Detailansicht
-	ChainPem  *string           `json:"chain_pem,omitempty"`
-	DaysLeft  int               `json:"days_left"`
-	Fqdn      string            `json:"fqdn"`
-	Issuer    string            `json:"issuer"`
+	ChainPem *string `json:"chain_pem,omitempty"`
+	DaysLeft int     `json:"days_left"`
+	Fqdn     string  `json:"fqdn"`
+	Issuer   string  `json:"issuer"`
+
+	// Names Namen im Zertifikat (SAN)
+	Names     *[]string         `json:"names,omitempty"`
 	NotAfter  time.Time         `json:"not_after"`
 	NotBefore time.Time         `json:"not_before"`
 	Source    CertificateSource `json:"source"`
@@ -264,8 +281,47 @@ type CertificateList struct {
 
 // CertificateSummary defines model for CertificateSummary.
 type CertificateSummary struct {
-	Issuer   string    `json:"issuer"`
+	Issuer string `json:"issuer"`
+
+	// Name Name des Zertifikats; bei einem Wildcard z. B. *.example.com
+	Name     string    `json:"name"`
 	NotAfter time.Time `json:"not_after"`
+}
+
+// DnsProvider defines model for DnsProvider.
+type DnsProvider struct {
+	Config    map[string]string `json:"config"`
+	CreatedAt time.Time         `json:"created_at"`
+	Name      string            `json:"name"`
+	Provider  DnsProviderKind   `json:"provider"`
+
+	// SecretsSet Namen der gesetzten Zugangsdaten
+	SecretsSet []string  `json:"secrets_set"`
+	UpdatedAt  time.Time `json:"updated_at"`
+	Version    int64     `json:"version"`
+	Zones      []string  `json:"zones"`
+}
+
+// DnsProviderInput defines model for DnsProviderInput.
+type DnsProviderInput struct {
+	// Config Nicht geheime Felder (z. B. tenant_id bei Azure)
+	Config   *map[string]string `json:"config,omitempty"`
+	Name     string             `json:"name"`
+	Provider DnsProviderKind    `json:"provider"`
+
+	// Secrets Zugangsdaten; werden verschluesselt gespeichert und nie ausgegeben
+	Secrets *map[string]string `json:"secrets,omitempty"`
+
+	// Zones DNS-Zonen beim Provider; jede Zone gehoert genau einem Eintrag
+	Zones []string `json:"zones"`
+}
+
+// DnsProviderKind defines model for DnsProviderKind.
+type DnsProviderKind string
+
+// DnsProviderList defines model for DnsProviderList.
+type DnsProviderList struct {
+	Items []DnsProvider `json:"items"`
 }
 
 // Generation defines model for Generation.
@@ -584,6 +640,46 @@ type WafInput struct {
 // WafMode defines model for WafMode.
 type WafMode string
 
+// Wildcard defines model for Wildcard.
+type Wildcard struct {
+	Certificate *CertificateSummary `json:"certificate"`
+	CreatedAt   time.Time           `json:"created_at"`
+
+	// DnsProvider DNS-Provider der Zone (null = keiner eingetragen)
+	DnsProvider *string `json:"dns_provider"`
+
+	// Hosts Hosts, die das Zertifikat nutzen
+	Hosts        []string       `json:"hosts"`
+	IncludeApex  bool           `json:"include_apex"`
+	Name         string         `json:"name"`
+	Status       WildcardStatus `json:"status"`
+	StatusDetail *string        `json:"status_detail"`
+	UpdatedAt    time.Time      `json:"updated_at"`
+}
+
+// WildcardStatus defines model for Wildcard.Status.
+type WildcardStatus string
+
+// WildcardCreated defines model for WildcardCreated.
+type WildcardCreated struct {
+	Job      *Job     `json:"job,omitempty"`
+	Wildcard Wildcard `json:"wildcard"`
+}
+
+// WildcardInput defines model for WildcardInput.
+type WildcardInput struct {
+	// IncludeApex example.com zusaetzlich ins Zertifikat aufnehmen
+	IncludeApex *bool `json:"include_apex,omitempty"`
+
+	// Name *.example.com (example.com wird als *.example.com gelesen)
+	Name string `json:"name"`
+}
+
+// WildcardList defines model for WildcardList.
+type WildcardList struct {
+	Items []Wildcard `json:"items"`
+}
+
 // Cursor defines model for Cursor.
 type Cursor = string
 
@@ -624,6 +720,21 @@ type RenewCertificateParams struct {
 // DeleteClientParams defines parameters for DeleteClient.
 type DeleteClientParams struct {
 	Purge *bool `form:"purge,omitempty" json:"purge,omitempty"`
+}
+
+// DeleteDnsProviderParams defines parameters for DeleteDnsProvider.
+type DeleteDnsProviderParams struct {
+	// IfMatch ETag aus einem vorherigen GET ("<version>")
+	IfMatch *IfMatch `json:"If-Match,omitempty"`
+}
+
+// PatchDnsProviderApplicationMergePatchPlusJSONBody defines parameters for PatchDnsProvider.
+type PatchDnsProviderApplicationMergePatchPlusJSONBody map[string]interface{}
+
+// PatchDnsProviderParams defines parameters for PatchDnsProvider.
+type PatchDnsProviderParams struct {
+	// IfMatch ETag aus einem vorherigen GET ("<version>")
+	IfMatch *IfMatch `json:"If-Match,omitempty"`
 }
 
 // ListHostsParams defines parameters for ListHosts.
@@ -703,6 +814,16 @@ type GetSiteInstallScriptParams struct {
 // GetSiteInstallScriptParamsOs defines parameters for GetSiteInstallScript.
 type GetSiteInstallScriptParamsOs string
 
+// CreateWildcardParams defines parameters for CreateWildcard.
+type CreateWildcardParams struct {
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+}
+
+// DeleteWildcardParams defines parameters for DeleteWildcard.
+type DeleteWildcardParams struct {
+	Revoke *bool `form:"revoke,omitempty" json:"revoke,omitempty"`
+}
+
 // PruneAuditJSONRequestBody defines body for PruneAudit for application/json ContentType.
 type PruneAuditJSONRequestBody = AuditPruneInput
 
@@ -714,6 +835,12 @@ type CreateClientJSONRequestBody = ApiClientInput
 
 // RenewClientJSONRequestBody defines body for RenewClient for application/json ContentType.
 type RenewClientJSONRequestBody = ApiClientRenewInput
+
+// CreateDnsProviderJSONRequestBody defines body for CreateDnsProvider for application/json ContentType.
+type CreateDnsProviderJSONRequestBody = DnsProviderInput
+
+// PatchDnsProviderApplicationMergePatchPlusJSONRequestBody defines body for PatchDnsProvider for application/merge-patch+json ContentType.
+type PatchDnsProviderApplicationMergePatchPlusJSONRequestBody PatchDnsProviderApplicationMergePatchPlusJSONBody
 
 // CreateHostJSONRequestBody defines body for CreateHost for application/json ContentType.
 type CreateHostJSONRequestBody = HostInput
@@ -744,6 +871,9 @@ type CreateTokenJSONRequestBody = TokenInput
 
 // PutWafJSONRequestBody defines body for PutWaf for application/json ContentType.
 type PutWafJSONRequestBody = WafInput
+
+// CreateWildcardJSONRequestBody defines body for CreateWildcard for application/json ContentType.
+type CreateWildcardJSONRequestBody = WildcardInput
 
 // RequestEditorFn  is the function signature for the RequestEditor callback function
 type RequestEditorFn func(ctx context.Context, req *http.Request) error
@@ -868,6 +998,25 @@ type ClientInterface interface {
 
 	RenewClient(ctx context.Context, name Name, body RenewClientJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// ListDnsProviders request
+	ListDnsProviders(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// CreateDnsProviderWithBody request with any body
+	CreateDnsProviderWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	CreateDnsProvider(ctx context.Context, body CreateDnsProviderJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// DeleteDnsProvider request
+	DeleteDnsProvider(ctx context.Context, name Name, params *DeleteDnsProviderParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// GetDnsProvider request
+	GetDnsProvider(ctx context.Context, name Name, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// PatchDnsProviderWithBody request with any body
+	PatchDnsProviderWithBody(ctx context.Context, name Name, params *PatchDnsProviderParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	PatchDnsProviderWithApplicationMergePatchPlusJSONBody(ctx context.Context, name Name, params *PatchDnsProviderParams, body PatchDnsProviderApplicationMergePatchPlusJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// ListHosts request
 	ListHosts(ctx context.Context, params *ListHostsParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
@@ -971,6 +1120,20 @@ type ClientInterface interface {
 	PutWafWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	PutWaf(ctx context.Context, body PutWafJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ListWildcards request
+	ListWildcards(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// CreateWildcardWithBody request with any body
+	CreateWildcardWithBody(ctx context.Context, params *CreateWildcardParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	CreateWildcard(ctx context.Context, params *CreateWildcardParams, body CreateWildcardJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// DeleteWildcard request
+	DeleteWildcard(ctx context.Context, name string, params *DeleteWildcardParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// GetWildcard request
+	GetWildcard(ctx context.Context, name string, reqEditors ...RequestEditorFn) (*http.Response, error)
 }
 
 func (c *Client) ListAudit(ctx context.Context, params *ListAuditParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -1179,6 +1342,90 @@ func (c *Client) RenewClientWithBody(ctx context.Context, name Name, contentType
 
 func (c *Client) RenewClient(ctx context.Context, name Name, body RenewClientJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewRenewClientRequest(c.Server, name, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) ListDnsProviders(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewListDnsProvidersRequest(c.Server)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) CreateDnsProviderWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCreateDnsProviderRequestWithBody(c.Server, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) CreateDnsProvider(ctx context.Context, body CreateDnsProviderJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCreateDnsProviderRequest(c.Server, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) DeleteDnsProvider(ctx context.Context, name Name, params *DeleteDnsProviderParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewDeleteDnsProviderRequest(c.Server, name, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) GetDnsProvider(ctx context.Context, name Name, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetDnsProviderRequest(c.Server, name)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) PatchDnsProviderWithBody(ctx context.Context, name Name, params *PatchDnsProviderParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewPatchDnsProviderRequestWithBody(c.Server, name, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) PatchDnsProviderWithApplicationMergePatchPlusJSONBody(ctx context.Context, name Name, params *PatchDnsProviderParams, body PatchDnsProviderApplicationMergePatchPlusJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewPatchDnsProviderRequestWithApplicationMergePatchPlusJSONBody(c.Server, name, params, body)
 	if err != nil {
 		return nil, err
 	}
@@ -1635,6 +1882,66 @@ func (c *Client) PutWafWithBody(ctx context.Context, contentType string, body io
 
 func (c *Client) PutWaf(ctx context.Context, body PutWafJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewPutWafRequest(c.Server, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) ListWildcards(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewListWildcardsRequest(c.Server)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) CreateWildcardWithBody(ctx context.Context, params *CreateWildcardParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCreateWildcardRequestWithBody(c.Server, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) CreateWildcard(ctx context.Context, params *CreateWildcardParams, body CreateWildcardJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCreateWildcardRequest(c.Server, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) DeleteWildcard(ctx context.Context, name string, params *DeleteWildcardParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewDeleteWildcardRequest(c.Server, name, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) GetWildcard(ctx context.Context, name string, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetWildcardRequest(c.Server, name)
 	if err != nil {
 		return nil, err
 	}
@@ -2258,6 +2565,218 @@ func NewRenewClientRequestWithBody(server string, name Name, contentType string,
 	}
 
 	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
+// NewListDnsProvidersRequest generates requests for ListDnsProviders
+func NewListDnsProvidersRequest(server string) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/dns-providers")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest("GET", queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewCreateDnsProviderRequest calls the generic CreateDnsProvider builder with application/json body
+func NewCreateDnsProviderRequest(server string, body CreateDnsProviderJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewCreateDnsProviderRequestWithBody(server, "application/json", bodyReader)
+}
+
+// NewCreateDnsProviderRequestWithBody generates requests for CreateDnsProvider with any type of body
+func NewCreateDnsProviderRequestWithBody(server string, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/dns-providers")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest("POST", queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
+// NewDeleteDnsProviderRequest generates requests for DeleteDnsProvider
+func NewDeleteDnsProviderRequest(server string, name Name, params *DeleteDnsProviderParams) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithLocation("simple", false, "name", runtime.ParamLocationPath, name)
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/dns-providers/%s", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest("DELETE", queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+
+		if params.IfMatch != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithLocation("simple", false, "If-Match", runtime.ParamLocationHeader, *params.IfMatch)
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("If-Match", headerParam0)
+		}
+
+	}
+
+	return req, nil
+}
+
+// NewGetDnsProviderRequest generates requests for GetDnsProvider
+func NewGetDnsProviderRequest(server string, name Name) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithLocation("simple", false, "name", runtime.ParamLocationPath, name)
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/dns-providers/%s", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest("GET", queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewPatchDnsProviderRequestWithApplicationMergePatchPlusJSONBody calls the generic PatchDnsProvider builder with application/merge-patch+json body
+func NewPatchDnsProviderRequestWithApplicationMergePatchPlusJSONBody(server string, name Name, params *PatchDnsProviderParams, body PatchDnsProviderApplicationMergePatchPlusJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewPatchDnsProviderRequestWithBody(server, name, params, "application/merge-patch+json", bodyReader)
+}
+
+// NewPatchDnsProviderRequestWithBody generates requests for PatchDnsProvider with any type of body
+func NewPatchDnsProviderRequestWithBody(server string, name Name, params *PatchDnsProviderParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithLocation("simple", false, "name", runtime.ParamLocationPath, name)
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/dns-providers/%s", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest("PATCH", queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	if params != nil {
+
+		if params.IfMatch != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithLocation("simple", false, "If-Match", runtime.ParamLocationHeader, *params.IfMatch)
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("If-Match", headerParam0)
+		}
+
+	}
 
 	return req, nil
 }
@@ -3533,6 +4052,178 @@ func NewPutWafRequestWithBody(server string, contentType string, body io.Reader)
 	return req, nil
 }
 
+// NewListWildcardsRequest generates requests for ListWildcards
+func NewListWildcardsRequest(server string) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/wildcards")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest("GET", queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewCreateWildcardRequest calls the generic CreateWildcard builder with application/json body
+func NewCreateWildcardRequest(server string, params *CreateWildcardParams, body CreateWildcardJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewCreateWildcardRequestWithBody(server, params, "application/json", bodyReader)
+}
+
+// NewCreateWildcardRequestWithBody generates requests for CreateWildcard with any type of body
+func NewCreateWildcardRequestWithBody(server string, params *CreateWildcardParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/wildcards")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest("POST", queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	if params != nil {
+
+		if params.IdempotencyKey != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithLocation("simple", false, "Idempotency-Key", runtime.ParamLocationHeader, *params.IdempotencyKey)
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Idempotency-Key", headerParam0)
+		}
+
+	}
+
+	return req, nil
+}
+
+// NewDeleteWildcardRequest generates requests for DeleteWildcard
+func NewDeleteWildcardRequest(server string, name string, params *DeleteWildcardParams) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithLocation("simple", false, "name", runtime.ParamLocationPath, name)
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/wildcards/%s", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		queryValues := queryURL.Query()
+
+		if params.Revoke != nil {
+
+			if queryFrag, err := runtime.StyleParamWithLocation("form", true, "revoke", runtime.ParamLocationQuery, *params.Revoke); err != nil {
+				return nil, err
+			} else if parsed, err := url.ParseQuery(queryFrag); err != nil {
+				return nil, err
+			} else {
+				for k, v := range parsed {
+					for _, v2 := range v {
+						queryValues.Add(k, v2)
+					}
+				}
+			}
+
+		}
+
+		queryURL.RawQuery = queryValues.Encode()
+	}
+
+	req, err := http.NewRequest("DELETE", queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewGetWildcardRequest generates requests for GetWildcard
+func NewGetWildcardRequest(server string, name string) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithLocation("simple", false, "name", runtime.ParamLocationPath, name)
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/wildcards/%s", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest("GET", queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
 func (c *Client) applyEditors(ctx context.Context, req *http.Request, additionalEditors []RequestEditorFn) error {
 	for _, r := range c.RequestEditors {
 		if err := r(ctx, req); err != nil {
@@ -3625,6 +4316,25 @@ type ClientWithResponsesInterface interface {
 	RenewClientWithBodyWithResponse(ctx context.Context, name Name, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*RenewClientResponse, error)
 
 	RenewClientWithResponse(ctx context.Context, name Name, body RenewClientJSONRequestBody, reqEditors ...RequestEditorFn) (*RenewClientResponse, error)
+
+	// ListDnsProvidersWithResponse request
+	ListDnsProvidersWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*ListDnsProvidersResponse, error)
+
+	// CreateDnsProviderWithBodyWithResponse request with any body
+	CreateDnsProviderWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CreateDnsProviderResponse, error)
+
+	CreateDnsProviderWithResponse(ctx context.Context, body CreateDnsProviderJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateDnsProviderResponse, error)
+
+	// DeleteDnsProviderWithResponse request
+	DeleteDnsProviderWithResponse(ctx context.Context, name Name, params *DeleteDnsProviderParams, reqEditors ...RequestEditorFn) (*DeleteDnsProviderResponse, error)
+
+	// GetDnsProviderWithResponse request
+	GetDnsProviderWithResponse(ctx context.Context, name Name, reqEditors ...RequestEditorFn) (*GetDnsProviderResponse, error)
+
+	// PatchDnsProviderWithBodyWithResponse request with any body
+	PatchDnsProviderWithBodyWithResponse(ctx context.Context, name Name, params *PatchDnsProviderParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*PatchDnsProviderResponse, error)
+
+	PatchDnsProviderWithApplicationMergePatchPlusJSONBodyWithResponse(ctx context.Context, name Name, params *PatchDnsProviderParams, body PatchDnsProviderApplicationMergePatchPlusJSONRequestBody, reqEditors ...RequestEditorFn) (*PatchDnsProviderResponse, error)
 
 	// ListHostsWithResponse request
 	ListHostsWithResponse(ctx context.Context, params *ListHostsParams, reqEditors ...RequestEditorFn) (*ListHostsResponse, error)
@@ -3729,6 +4439,20 @@ type ClientWithResponsesInterface interface {
 	PutWafWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*PutWafResponse, error)
 
 	PutWafWithResponse(ctx context.Context, body PutWafJSONRequestBody, reqEditors ...RequestEditorFn) (*PutWafResponse, error)
+
+	// ListWildcardsWithResponse request
+	ListWildcardsWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*ListWildcardsResponse, error)
+
+	// CreateWildcardWithBodyWithResponse request with any body
+	CreateWildcardWithBodyWithResponse(ctx context.Context, params *CreateWildcardParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CreateWildcardResponse, error)
+
+	CreateWildcardWithResponse(ctx context.Context, params *CreateWildcardParams, body CreateWildcardJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateWildcardResponse, error)
+
+	// DeleteWildcardWithResponse request
+	DeleteWildcardWithResponse(ctx context.Context, name string, params *DeleteWildcardParams, reqEditors ...RequestEditorFn) (*DeleteWildcardResponse, error)
+
+	// GetWildcardWithResponse request
+	GetWildcardWithResponse(ctx context.Context, name string, reqEditors ...RequestEditorFn) (*GetWildcardResponse, error)
 }
 
 type ListAuditResponse struct {
@@ -4046,6 +4770,120 @@ func (r RenewClientResponse) Status() string {
 
 // StatusCode returns HTTPResponse.StatusCode
 func (r RenewClientResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+type ListDnsProvidersResponse struct {
+	Body                          []byte
+	HTTPResponse                  *http.Response
+	JSON200                       *DnsProviderList
+	ApplicationproblemJSONDefault *Problem
+}
+
+// Status returns HTTPResponse.Status
+func (r ListDnsProvidersResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ListDnsProvidersResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+type CreateDnsProviderResponse struct {
+	Body                          []byte
+	HTTPResponse                  *http.Response
+	JSON201                       *DnsProvider
+	ApplicationproblemJSONDefault *Problem
+}
+
+// Status returns HTTPResponse.Status
+func (r CreateDnsProviderResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r CreateDnsProviderResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+type DeleteDnsProviderResponse struct {
+	Body                          []byte
+	HTTPResponse                  *http.Response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// Status returns HTTPResponse.Status
+func (r DeleteDnsProviderResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r DeleteDnsProviderResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+type GetDnsProviderResponse struct {
+	Body                          []byte
+	HTTPResponse                  *http.Response
+	JSON200                       *DnsProvider
+	ApplicationproblemJSONDefault *Problem
+}
+
+// Status returns HTTPResponse.Status
+func (r GetDnsProviderResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetDnsProviderResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+type PatchDnsProviderResponse struct {
+	Body                          []byte
+	HTTPResponse                  *http.Response
+	JSON200                       *DnsProvider
+	ApplicationproblemJSONDefault *Problem
+}
+
+// Status returns HTTPResponse.Status
+func (r PatchDnsProviderResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r PatchDnsProviderResponse) StatusCode() int {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.StatusCode
 	}
@@ -4693,6 +5531,98 @@ func (r PutWafResponse) StatusCode() int {
 	return 0
 }
 
+type ListWildcardsResponse struct {
+	Body                          []byte
+	HTTPResponse                  *http.Response
+	JSON200                       *WildcardList
+	ApplicationproblemJSONDefault *Problem
+}
+
+// Status returns HTTPResponse.Status
+func (r ListWildcardsResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ListWildcardsResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+type CreateWildcardResponse struct {
+	Body                          []byte
+	HTTPResponse                  *http.Response
+	JSON201                       *WildcardCreated
+	ApplicationproblemJSONDefault *Problem
+}
+
+// Status returns HTTPResponse.Status
+func (r CreateWildcardResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r CreateWildcardResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+type DeleteWildcardResponse struct {
+	Body                          []byte
+	HTTPResponse                  *http.Response
+	JSON202                       *Job
+	ApplicationproblemJSONDefault *Problem
+}
+
+// Status returns HTTPResponse.Status
+func (r DeleteWildcardResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r DeleteWildcardResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+type GetWildcardResponse struct {
+	Body                          []byte
+	HTTPResponse                  *http.Response
+	JSON200                       *Wildcard
+	ApplicationproblemJSONDefault *Problem
+}
+
+// Status returns HTTPResponse.Status
+func (r GetWildcardResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetWildcardResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
 // ListAuditWithResponse request returning *ListAuditResponse
 func (c *ClientWithResponses) ListAuditWithResponse(ctx context.Context, params *ListAuditParams, reqEditors ...RequestEditorFn) (*ListAuditResponse, error) {
 	rsp, err := c.ListAudit(ctx, params, reqEditors...)
@@ -4849,6 +5779,67 @@ func (c *ClientWithResponses) RenewClientWithResponse(ctx context.Context, name 
 		return nil, err
 	}
 	return ParseRenewClientResponse(rsp)
+}
+
+// ListDnsProvidersWithResponse request returning *ListDnsProvidersResponse
+func (c *ClientWithResponses) ListDnsProvidersWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*ListDnsProvidersResponse, error) {
+	rsp, err := c.ListDnsProviders(ctx, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseListDnsProvidersResponse(rsp)
+}
+
+// CreateDnsProviderWithBodyWithResponse request with arbitrary body returning *CreateDnsProviderResponse
+func (c *ClientWithResponses) CreateDnsProviderWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CreateDnsProviderResponse, error) {
+	rsp, err := c.CreateDnsProviderWithBody(ctx, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseCreateDnsProviderResponse(rsp)
+}
+
+func (c *ClientWithResponses) CreateDnsProviderWithResponse(ctx context.Context, body CreateDnsProviderJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateDnsProviderResponse, error) {
+	rsp, err := c.CreateDnsProvider(ctx, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseCreateDnsProviderResponse(rsp)
+}
+
+// DeleteDnsProviderWithResponse request returning *DeleteDnsProviderResponse
+func (c *ClientWithResponses) DeleteDnsProviderWithResponse(ctx context.Context, name Name, params *DeleteDnsProviderParams, reqEditors ...RequestEditorFn) (*DeleteDnsProviderResponse, error) {
+	rsp, err := c.DeleteDnsProvider(ctx, name, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseDeleteDnsProviderResponse(rsp)
+}
+
+// GetDnsProviderWithResponse request returning *GetDnsProviderResponse
+func (c *ClientWithResponses) GetDnsProviderWithResponse(ctx context.Context, name Name, reqEditors ...RequestEditorFn) (*GetDnsProviderResponse, error) {
+	rsp, err := c.GetDnsProvider(ctx, name, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetDnsProviderResponse(rsp)
+}
+
+// PatchDnsProviderWithBodyWithResponse request with arbitrary body returning *PatchDnsProviderResponse
+func (c *ClientWithResponses) PatchDnsProviderWithBodyWithResponse(ctx context.Context, name Name, params *PatchDnsProviderParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*PatchDnsProviderResponse, error) {
+	rsp, err := c.PatchDnsProviderWithBody(ctx, name, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParsePatchDnsProviderResponse(rsp)
+}
+
+func (c *ClientWithResponses) PatchDnsProviderWithApplicationMergePatchPlusJSONBodyWithResponse(ctx context.Context, name Name, params *PatchDnsProviderParams, body PatchDnsProviderApplicationMergePatchPlusJSONRequestBody, reqEditors ...RequestEditorFn) (*PatchDnsProviderResponse, error) {
+	rsp, err := c.PatchDnsProviderWithApplicationMergePatchPlusJSONBody(ctx, name, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParsePatchDnsProviderResponse(rsp)
 }
 
 // ListHostsWithResponse request returning *ListHostsResponse
@@ -5181,6 +6172,50 @@ func (c *ClientWithResponses) PutWafWithResponse(ctx context.Context, body PutWa
 		return nil, err
 	}
 	return ParsePutWafResponse(rsp)
+}
+
+// ListWildcardsWithResponse request returning *ListWildcardsResponse
+func (c *ClientWithResponses) ListWildcardsWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*ListWildcardsResponse, error) {
+	rsp, err := c.ListWildcards(ctx, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseListWildcardsResponse(rsp)
+}
+
+// CreateWildcardWithBodyWithResponse request with arbitrary body returning *CreateWildcardResponse
+func (c *ClientWithResponses) CreateWildcardWithBodyWithResponse(ctx context.Context, params *CreateWildcardParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CreateWildcardResponse, error) {
+	rsp, err := c.CreateWildcardWithBody(ctx, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseCreateWildcardResponse(rsp)
+}
+
+func (c *ClientWithResponses) CreateWildcardWithResponse(ctx context.Context, params *CreateWildcardParams, body CreateWildcardJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateWildcardResponse, error) {
+	rsp, err := c.CreateWildcard(ctx, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseCreateWildcardResponse(rsp)
+}
+
+// DeleteWildcardWithResponse request returning *DeleteWildcardResponse
+func (c *ClientWithResponses) DeleteWildcardWithResponse(ctx context.Context, name string, params *DeleteWildcardParams, reqEditors ...RequestEditorFn) (*DeleteWildcardResponse, error) {
+	rsp, err := c.DeleteWildcard(ctx, name, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseDeleteWildcardResponse(rsp)
+}
+
+// GetWildcardWithResponse request returning *GetWildcardResponse
+func (c *ClientWithResponses) GetWildcardWithResponse(ctx context.Context, name string, reqEditors ...RequestEditorFn) (*GetWildcardResponse, error) {
+	rsp, err := c.GetWildcard(ctx, name, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetWildcardResponse(rsp)
 }
 
 // ParseListAuditResponse parses an HTTP response from a ListAuditWithResponse call
@@ -5621,6 +6656,164 @@ func ParseRenewClientResponse(rsp *http.Response) (*RenewClientResponse, error) 
 	switch {
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
 		var dest ApiClientIssued
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseListDnsProvidersResponse parses an HTTP response from a ListDnsProvidersWithResponse call
+func ParseListDnsProvidersResponse(rsp *http.Response) (*ListDnsProvidersResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ListDnsProvidersResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest DnsProviderList
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseCreateDnsProviderResponse parses an HTTP response from a CreateDnsProviderWithResponse call
+func ParseCreateDnsProviderResponse(rsp *http.Response) (*CreateDnsProviderResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &CreateDnsProviderResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 201:
+		var dest DnsProvider
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON201 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseDeleteDnsProviderResponse parses an HTTP response from a DeleteDnsProviderWithResponse call
+func ParseDeleteDnsProviderResponse(rsp *http.Response) (*DeleteDnsProviderResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &DeleteDnsProviderResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseGetDnsProviderResponse parses an HTTP response from a GetDnsProviderWithResponse call
+func ParseGetDnsProviderResponse(rsp *http.Response) (*GetDnsProviderResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetDnsProviderResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest DnsProvider
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParsePatchDnsProviderResponse parses an HTTP response from a PatchDnsProviderWithResponse call
+func ParsePatchDnsProviderResponse(rsp *http.Response) (*PatchDnsProviderResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &PatchDnsProviderResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest DnsProvider
 		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
 			return nil, err
 		}
@@ -6541,6 +7734,138 @@ func ParsePutWafResponse(rsp *http.Response) (*PutWafResponse, error) {
 	return response, nil
 }
 
+// ParseListWildcardsResponse parses an HTTP response from a ListWildcardsWithResponse call
+func ParseListWildcardsResponse(rsp *http.Response) (*ListWildcardsResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ListWildcardsResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest WildcardList
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseCreateWildcardResponse parses an HTTP response from a CreateWildcardWithResponse call
+func ParseCreateWildcardResponse(rsp *http.Response) (*CreateWildcardResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &CreateWildcardResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 201:
+		var dest WildcardCreated
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON201 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseDeleteWildcardResponse parses an HTTP response from a DeleteWildcardWithResponse call
+func ParseDeleteWildcardResponse(rsp *http.Response) (*DeleteWildcardResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &DeleteWildcardResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 202:
+		var dest Job
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON202 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseGetWildcardResponse parses an HTTP response from a GetWildcardWithResponse call
+func ParseGetWildcardResponse(rsp *http.Response) (*GetWildcardResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetWildcardResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest Wildcard
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
 // ServerInterface represents all server handlers.
 type ServerInterface interface {
 
@@ -6585,6 +7910,21 @@ type ServerInterface interface {
 
 	// (POST /clients/{name}/renew)
 	RenewClient(w http.ResponseWriter, r *http.Request, name Name)
+
+	// (GET /dns-providers)
+	ListDnsProviders(w http.ResponseWriter, r *http.Request)
+
+	// (POST /dns-providers)
+	CreateDnsProvider(w http.ResponseWriter, r *http.Request)
+
+	// (DELETE /dns-providers/{name})
+	DeleteDnsProvider(w http.ResponseWriter, r *http.Request, name Name, params DeleteDnsProviderParams)
+
+	// (GET /dns-providers/{name})
+	GetDnsProvider(w http.ResponseWriter, r *http.Request, name Name)
+
+	// (PATCH /dns-providers/{name})
+	PatchDnsProvider(w http.ResponseWriter, r *http.Request, name Name, params PatchDnsProviderParams)
 
 	// (GET /hosts)
 	ListHosts(w http.ResponseWriter, r *http.Request, params ListHostsParams)
@@ -6669,6 +8009,18 @@ type ServerInterface interface {
 
 	// (PUT /waf)
 	PutWaf(w http.ResponseWriter, r *http.Request)
+
+	// (GET /wildcards)
+	ListWildcards(w http.ResponseWriter, r *http.Request)
+
+	// (POST /wildcards)
+	CreateWildcard(w http.ResponseWriter, r *http.Request, params CreateWildcardParams)
+
+	// (DELETE /wildcards/{name})
+	DeleteWildcard(w http.ResponseWriter, r *http.Request, name string, params DeleteWildcardParams)
+
+	// (GET /wildcards/{name})
+	GetWildcard(w http.ResponseWriter, r *http.Request, name string)
 }
 
 // Unimplemented server implementation that returns http.StatusNotImplemented for each endpoint.
@@ -6742,6 +8094,31 @@ func (_ Unimplemented) GetClient(w http.ResponseWriter, r *http.Request, name Na
 
 // (POST /clients/{name}/renew)
 func (_ Unimplemented) RenewClient(w http.ResponseWriter, r *http.Request, name Name) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// (GET /dns-providers)
+func (_ Unimplemented) ListDnsProviders(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// (POST /dns-providers)
+func (_ Unimplemented) CreateDnsProvider(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// (DELETE /dns-providers/{name})
+func (_ Unimplemented) DeleteDnsProvider(w http.ResponseWriter, r *http.Request, name Name, params DeleteDnsProviderParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// (GET /dns-providers/{name})
+func (_ Unimplemented) GetDnsProvider(w http.ResponseWriter, r *http.Request, name Name) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// (PATCH /dns-providers/{name})
+func (_ Unimplemented) PatchDnsProvider(w http.ResponseWriter, r *http.Request, name Name, params PatchDnsProviderParams) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -6882,6 +8259,26 @@ func (_ Unimplemented) GetWaf(w http.ResponseWriter, r *http.Request) {
 
 // (PUT /waf)
 func (_ Unimplemented) PutWaf(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// (GET /wildcards)
+func (_ Unimplemented) ListWildcards(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// (POST /wildcards)
+func (_ Unimplemented) CreateWildcard(w http.ResponseWriter, r *http.Request, params CreateWildcardParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// (DELETE /wildcards/{name})
+func (_ Unimplemented) DeleteWildcard(w http.ResponseWriter, r *http.Request, name string, params DeleteWildcardParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// (GET /wildcards/{name})
+func (_ Unimplemented) GetWildcard(w http.ResponseWriter, r *http.Request, name string) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -7322,6 +8719,187 @@ func (siw *ServerInterfaceWrapper) RenewClient(w http.ResponseWriter, r *http.Re
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.RenewClient(w, r, name)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListDnsProviders operation middleware
+func (siw *ServerInterfaceWrapper) ListDnsProviders(w http.ResponseWriter, r *http.Request) {
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, MtlsScopes, []string{"viewer"})
+
+	r = r.WithContext(ctx)
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListDnsProviders(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// CreateDnsProvider operation middleware
+func (siw *ServerInterfaceWrapper) CreateDnsProvider(w http.ResponseWriter, r *http.Request) {
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, MtlsScopes, []string{"admin"})
+
+	r = r.WithContext(ctx)
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CreateDnsProvider(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// DeleteDnsProvider operation middleware
+func (siw *ServerInterfaceWrapper) DeleteDnsProvider(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	// ------------- Path parameter "name" -------------
+	var name Name
+
+	err = runtime.BindStyledParameterWithOptions("simple", "name", chi.URLParam(r, "name"), &name, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "name", Err: err})
+		return
+	}
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, MtlsScopes, []string{"admin"})
+
+	r = r.WithContext(ctx)
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params DeleteDnsProviderParams
+
+	headers := r.Header
+
+	// ------------- Optional header parameter "If-Match" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("If-Match")]; found {
+		var IfMatch IfMatch
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "If-Match", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "If-Match", valueList[0], &IfMatch, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "If-Match", Err: err})
+			return
+		}
+
+		params.IfMatch = &IfMatch
+
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.DeleteDnsProvider(w, r, name, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetDnsProvider operation middleware
+func (siw *ServerInterfaceWrapper) GetDnsProvider(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	// ------------- Path parameter "name" -------------
+	var name Name
+
+	err = runtime.BindStyledParameterWithOptions("simple", "name", chi.URLParam(r, "name"), &name, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "name", Err: err})
+		return
+	}
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, MtlsScopes, []string{"viewer"})
+
+	r = r.WithContext(ctx)
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetDnsProvider(w, r, name)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PatchDnsProvider operation middleware
+func (siw *ServerInterfaceWrapper) PatchDnsProvider(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	// ------------- Path parameter "name" -------------
+	var name Name
+
+	err = runtime.BindStyledParameterWithOptions("simple", "name", chi.URLParam(r, "name"), &name, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "name", Err: err})
+		return
+	}
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, MtlsScopes, []string{"admin"})
+
+	r = r.WithContext(ctx)
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params PatchDnsProviderParams
+
+	headers := r.Header
+
+	// ------------- Optional header parameter "If-Match" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("If-Match")]; found {
+		var IfMatch IfMatch
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "If-Match", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "If-Match", valueList[0], &IfMatch, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "If-Match", Err: err})
+			return
+		}
+
+		params.IfMatch = &IfMatch
+
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PatchDnsProvider(w, r, name, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -8291,6 +9869,145 @@ func (siw *ServerInterfaceWrapper) PutWaf(w http.ResponseWriter, r *http.Request
 	handler.ServeHTTP(w, r)
 }
 
+// ListWildcards operation middleware
+func (siw *ServerInterfaceWrapper) ListWildcards(w http.ResponseWriter, r *http.Request) {
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, MtlsScopes, []string{"viewer"})
+
+	r = r.WithContext(ctx)
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListWildcards(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// CreateWildcard operation middleware
+func (siw *ServerInterfaceWrapper) CreateWildcard(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, MtlsScopes, []string{"operator"})
+
+	r = r.WithContext(ctx)
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params CreateWildcardParams
+
+	headers := r.Header
+
+	// ------------- Optional header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = &IdempotencyKey
+
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CreateWildcard(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// DeleteWildcard operation middleware
+func (siw *ServerInterfaceWrapper) DeleteWildcard(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	// ------------- Path parameter "name" -------------
+	var name string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "name", chi.URLParam(r, "name"), &name, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "name", Err: err})
+		return
+	}
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, MtlsScopes, []string{"operator"})
+
+	r = r.WithContext(ctx)
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params DeleteWildcardParams
+
+	// ------------- Optional query parameter "revoke" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "revoke", r.URL.Query(), &params.Revoke)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "revoke", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.DeleteWildcard(w, r, name, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetWildcard operation middleware
+func (siw *ServerInterfaceWrapper) GetWildcard(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	// ------------- Path parameter "name" -------------
+	var name string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "name", chi.URLParam(r, "name"), &name, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "name", Err: err})
+		return
+	}
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, MtlsScopes, []string{"viewer"})
+
+	r = r.WithContext(ctx)
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetWildcard(w, r, name)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 type UnescapedCookieParamError struct {
 	ParamName string
 	Err       error
@@ -8447,6 +10164,21 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 		r.Post(options.BaseURL+"/clients/{name}/renew", wrapper.RenewClient)
 	})
 	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/dns-providers", wrapper.ListDnsProviders)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/dns-providers", wrapper.CreateDnsProvider)
+	})
+	r.Group(func(r chi.Router) {
+		r.Delete(options.BaseURL+"/dns-providers/{name}", wrapper.DeleteDnsProvider)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/dns-providers/{name}", wrapper.GetDnsProvider)
+	})
+	r.Group(func(r chi.Router) {
+		r.Patch(options.BaseURL+"/dns-providers/{name}", wrapper.PatchDnsProvider)
+	})
+	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/hosts", wrapper.ListHosts)
 	})
 	r.Group(func(r chi.Router) {
@@ -8529,6 +10261,18 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Put(options.BaseURL+"/waf", wrapper.PutWaf)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/wildcards", wrapper.ListWildcards)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/wildcards", wrapper.CreateWildcard)
+	})
+	r.Group(func(r chi.Router) {
+		r.Delete(options.BaseURL+"/wildcards/{name}", wrapper.DeleteWildcard)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/wildcards/{name}", wrapper.GetWildcard)
 	})
 
 	return r

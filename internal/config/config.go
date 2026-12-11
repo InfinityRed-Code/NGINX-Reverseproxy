@@ -37,6 +37,8 @@ type Config struct {
 	ACMEWorkers   int
 	// ACMECAFile: zusaetzliches Root-Zertifikat fuer interne ACME-CAs (z. B. Pebble).
 	ACMECAFile string
+	// ACMEDNSResolvers: Resolver fuer die DNS-01-Propagationspruefung (leer = System).
+	ACMEDNSResolvers []string
 
 	LogLevel    string
 	CrowdsecURL string
@@ -102,10 +104,11 @@ func Load() Config {
 		WGOverlayCIDR:    env("NRP_WG_OVERLAY_CIDR", "10.240.0.0/16"),
 		WGPort:           envInt("NRP_WG_PORT", 51820),
 
-		ACMEDirectory: env("NRP_ACME_DIRECTORY", "https://acme-v02.api.letsencrypt.org/directory"),
-		ACMEEmail:     env("NRP_ACME_EMAIL", ""),
-		ACMEWorkers:   envInt("NRP_ACME_WORKERS", 4),
-		ACMECAFile:    env("NRP_ACME_CA_FILE", ""),
+		ACMEDirectory:    env("NRP_ACME_DIRECTORY", "https://acme-v02.api.letsencrypt.org/directory"),
+		ACMEEmail:        env("NRP_ACME_EMAIL", ""),
+		ACMEWorkers:      envInt("NRP_ACME_WORKERS", 4),
+		ACMECAFile:       env("NRP_ACME_CA_FILE", ""),
+		ACMEDNSResolvers: splitList(env("NRP_ACME_DNS_RESOLVERS", "")),
 
 		LogLevel:    env("NRP_LOG_LEVEL", "info"),
 		CrowdsecURL: env("NRP_CROWDSEC_LAPI_URL", ""),
