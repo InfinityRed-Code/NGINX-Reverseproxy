@@ -150,6 +150,42 @@ curl --cacert nrp-ca.crt --cert alice.crt --key alice.key https://127.0.0.1:8443
 
 `nrp audit prune` und `nrp backup` funktionieren nur lokal (Socket bzw. `--offline`).
 
+## WebUI und Monitoring (optional)
+
+Mit `NRP_UI_ENABLED=true` liefert nrpd unter `https://<host>:8443/ui/` ein WebUI aus. Es bildet alle Funktionen der
+API ab (Hosts, Zertifikate, Wildcards, DNS-Provider, Sites, WAF, Einstellungen, Jobs, Konfiguration und Rollback,
+Audit-Log, Clients, Tokens) und richtet sich nach der Rolle: `viewer` sieht alles, ändert aber nichts. Nur lokal
+möglich bleiben Backup und Audit-Bereinigung.
+
+Anmeldung ohne neues Verfahren:
+
+- **Client-Zertifikat im Browser** (mTLS-Port 8443): Zertifikat ausstellen, in PKCS#12 umwandeln, im Browser
+  importieren, dazu `nrp-ca.crt` als vertrauenswürdige Stelle.
+  ```bash
+  docker exec nrp nrp client issue anna --role admin > anna.pem
+  openssl pkcs12 -export -in anna.pem -inkey anna.pem -certfile nrp-ca.crt -out anna.p12
+  ```
+- **API-Token** auf dem Token-Listener (`NRP_API_TOKENS_ENABLED=true`, `NRP_API_TOKEN_LISTEN`): Login-Seite, das
+  Token bleibt nur im Browser-Tab.
+
+Ein im Browser installiertes Client-Zertifikat wird wie ein Cookie automatisch mitgeschickt. nrpd lehnt deshalb
+Anfragen ab, die ein Browser im Auftrag einer fremden Seite stellt (`Origin`, `Sec-Fetch-Site`), und liefert das UI
+mit strenger Content-Security-Policy aus. CLI und Skripte sind davon nicht betroffen.
+
+**Monitoring** (`NRP_MONITOR_ENABLED`, Standard wie `NRP_UI_ENABLED`): nginx meldet Zugriffe und Fehler zusätzlich
+zu den Logdateien per syslog über einen Unix-Socket an nrpd; `access.log` bleibt im Format `combined` (CrowdSec,
+fail2ban). Je Host gibt es Anfragen pro Minute, Statuscodes, Antwortzeiten (p50/p95/p99), Fehlerlog-Einträge und
+WAF-Treffer, die dem Host zugeordnet sind, sowie die letzten Fehler mit Anfrage und Client. Aktive Verbindungen
+liefert nginx nur gesamt (`stub_status`); pro Host schätzt nrpd die gleichzeitigen Anfragen aus Rate und Dauer.
+Die Werte liegen nur im Speicher (60 Minuten minutengenau, 24 Stunden in 5-Minuten-Schritten) und beginnen nach
+einem Neustart von nrpd neu. Abrufbar auch über `GET /api/v1/monitor`.
+
+Dazu zeigt die Übersicht die Auslastung von CPU und Arbeitsspeicher des gesamten Systems (aus `/proc`, also des
+Docker-Hosts bzw. unter Docker Desktop der Linux-VM) und den Anteil des NRP-Containers (cgroup v2). Auf der Seite
+eines Hosts lässt sich ein **Live-Log** einschalten: jede neue Anfrage, jeder nginx-Fehler und jeder WAF-Treffer
+erscheint sofort, filterbar nach Quelle und Statuscode. Es zeigt nur, was ab dem Einschalten passiert, und speichert
+nichts.
+
 ## Konfiguration
 
 | Variable | Standard | Bedeutung |
@@ -163,6 +199,8 @@ curl --cacert nrp-ca.crt --cert alice.crt --key alice.key https://127.0.0.1:8443
 | `NRP_ACME_EMAIL` | – | Kontakt des ACME-Accounts (optional) |
 | `NRP_ACME_CA_FILE` | – | Zusätzliches Root-Zertifikat für interne ACME-CAs |
 | `NRP_ACME_DNS_RESOLVERS` | System | Resolver für die DNS-01-Propagationsprüfung, z. B. `1.1.1.1,8.8.8.8` |
+| `NRP_UI_ENABLED` | `false` | WebUI unter `/ui/` auf dem mTLS- und dem Token-Listener |
+| `NRP_MONITOR_ENABLED` | wie `NRP_UI_ENABLED` | Kennzahlen je Host (syslog von nginx an nrpd, nur im Speicher) |
 | `NRP_API_TOKENS_ENABLED`, `NRP_API_TOKEN_LISTEN` | `false`, – | Optionaler Token-Listener |
 | `NRP_METRICS_LISTEN` | – | Prometheus-Metriken unter `/metrics` |
 | `NRP_CROWDSEC_LAPI_URL` | – | Erreichbarkeit von CrowdSec in `nrp status` |

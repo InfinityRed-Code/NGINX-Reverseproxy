@@ -6,7 +6,7 @@ Vollständige Referenz aller Endpunkte mit Beispielen. Der maschinenlesbare Vert
 - [Grundlagen](#grundlagen): Verbindung, Authentifizierung, Rollen, Fehler, ETag, Idempotenz, Paginierung
 - [Hosts](#hosts) · [Zertifikate](#zertifikate) · [Wildcards](#wildcards) · [DNS-Provider](#dns-provider) · [Jobs](#jobs)
 - [Sites (WireGuard)](#sites-wireguard)
-- [WAF](#waf) · [Settings](#settings) · [Status](#status)
+- [WAF](#waf) · [Settings](#settings) · [Status](#status) · [Monitoring](#monitoring)
 - [Render](#render): Konfiguration, Generationen, Rollback
 - [Audit](#audit) · [Backup](#backup)
 - [Clients (mTLS)](#clients-mtls) · [CA](#ca) · [Tokens](#tokens)
@@ -63,6 +63,12 @@ ncurl $API/status
 - Ohne Client-Zertifikat oder mit dem Zertifikat einer fremden CA scheitert bereits der TLS-Handshake; es gibt dann keine HTTP-Antwort.
 - Nach 10 fehlgeschlagenen Anmeldungen innerhalb einer Minute erhält die Quell-IP `429` mit `Retry-After: 60`.
   Jeder Fehlversuch steht als `auth.failed` im Audit-Log.
+- **Schutz vor Cross-Site-Anfragen:** Ein im Browser installiertes Client-Zertifikat schickt der Browser automatisch
+  mit, auch wenn eine fremde Seite die Anfrage auslöst. Die Netzwerk-Listener lehnen deshalb Anfragen mit
+  `Sec-Fetch-Site: cross-site`/`same-site` oder einem fremden `Origin` mit `403` ab. CLI, curl und Skripte senden
+  diese Header nicht und sind nicht betroffen.
+- `GET /me` liefert die eigene Identität und Rolle (`{"type": "mtls", "id": "anna", "name": "anna", "role": "admin"}`;
+  bei Tokens ist `id` die Token-ID und `name` der Token-Name).
 
 ### Rollen
 
@@ -555,6 +561,11 @@ nrpd braucht ausgehend HTTPS zur API des Providers und DNS (Port 53) zu den auto
 Split-Horizon-DNS sieht der interne Resolver den TXT-Record nicht; dann `NRP_ACME_DNS_RESOLVERS` auf öffentliche
 Resolver setzen (z. B. `1.1.1.1,8.8.8.8`).
 
+### GET /dns-provider-kinds
+
+Die unterstützten Provider mit ihren Feldern (Name, geheim, Pflicht, erlaubte Werte, Standard, Beschreibung), z. B. für
+Formulare. Rolle: `viewer`.
+
 ### GET /dns-providers
 
 Alle Einträge ohne Zugangsdaten. Rolle: `viewer`.
@@ -968,6 +979,94 @@ ncurl $API/status
 
 Für Monitoring gibt es zusätzlich Prometheus-Metriken unter `/metrics`, wenn `NRP_METRICS_LISTEN` gesetzt ist (eigener
 Port, ohne Authentifizierung – nicht öffentlich binden).
+
+---
+
+## Monitoring
+
+Nur mit `NRP_MONITOR_ENABLED=true` (Standard, wenn `NRP_UI_ENABLED=true`). nginx meldet jeden Zugriff und jeden
+Fehlerlog-Eintrag ab `warn` zusätzlich per syslog über einen Unix-Socket an nrpd; WAF-Treffer liest nrpd aus dem
+Coraza-Audit-Log, aktive Verbindungen fragt es alle 10 s per `stub_status` ab. Alles liegt nur im Speicher: 60 Minuten
+minutengenau, 24 Stunden in 5-Minuten-Schritten, die letzten 50 Fehler je Host. Nach einem Neustart von nrpd beginnt
+die Erfassung neu.
+
+Zuordnung zum Host: Zugriffe über den Server-Block (`server_name`), Fehlerlog-Einträge über `server:` in der Meldung.
+WAF-Treffer nennen nur den Host-Header; sie zählen bei einem Host, wenn nginx diesen Namen schon gemeldet hat, sonst
+unter `_`. `_` sammelt alles, was beim Catch-All landet (unbekannte Namen, meist Scanner).
+
+CPU und Arbeitsspeicher misst nrpd alle 10 s: das gesamte System aus `/proc` (im Container sieht man den Kernel des
+Docker-Hosts, unter Docker Desktop die Linux-VM) und den NRP-Container aus seiner cgroup v2 (CPU als Anteil an der
+gesamten Leistung, Speicher ohne inaktiven Datei-Cache wie bei `docker stats`).
+
+Latenz-Quantile (p50/p95/p99) sind aus Eimern geschätzt (5 ms bis 10 s). Gleichzeitige Anfragen je Host gibt nginx
+nicht her; `in_flight` ist die Summe der Anfragedauer der letzten 5 Minuten geteilt durch den Zeitraum.
+
+### GET /monitor
+
+Alle konfigurierten Hosts (auch ohne Verkehr) und `_`, jeweils für die letzte Minute, 5 und 60 Minuten, dazu eine
+Minutenreihe der letzten Stunde (`trend`). Rolle: `viewer`.
+
+```json
+{
+  "enabled": true,
+  "since": "2026-12-11T13:58:02Z",
+  "dropped": 0,
+  "nginx": {"time": "2026-12-11T15:02:10Z", "active": 54, "reading": 1, "writing": 6, "waiting": 47, "accepts": 9120, "handled": 9120, "requests": 40211},
+  "connections": [{"t": "2026-12-11T15:02:00Z", "active": 51, "reading": 0, "writing": 5, "waiting": 46}],
+  "global_events": [],
+  "system": {"time": "2026-12-11T15:02:10Z", "cpus": 16, "cpu_percent": 7.4, "load1": 0.42, "load5": 0.38, "load15": 0.3,
+             "mem_total": 20836560896, "mem_used": 2470055936,
+             "container_cpu_percent": 0.1, "container_mem_used": 82575360, "container_mem_limit": null},
+  "system_series": [{"t": "2026-12-11T15:02:00Z", "cpu": 6.9, "mem": 2468958208, "ctr_cpu": 0.1, "ctr_mem": 82444288}],
+  "hosts": [
+    {
+      "fqdn": "app.example.com", "known": true, "total": 5084, "last_request_at": "2026-12-11T15:02:09Z", "in_flight": 1.4,
+      "last_1m":  {"requests": 86, "status": {"1xx": 0, "2xx": 80, "3xx": 3, "4xx": 1, "5xx": 2}, "codes": {"200": 80, "304": 3, "404": 1, "502": 2},
+                   "avg_ms": 61, "p50_ms": 42, "p95_ms": 230, "p99_ms": 2600, "bytes": 1730412, "waf": 0, "waf_blocked": 0, "errors": 2},
+      "last_5m": {"…": "wie last_1m"}, "last_60m": {"…": "wie last_1m"},
+      "trend": {"requests": [80, 84, "… 60 Werte"], "client_errors": [1, 0], "server_errors": [2, 0]}
+    }
+  ]
+}
+```
+
+Ist das Monitoring aus, kommt `{"enabled": false, "hosts": [], …}`.
+
+### GET /monitor/hosts/{fqdn}
+
+Ein Host mit `last_24h`, Zeitreihen (`minutes`: 60 Minuten, `fives`: 288 × 5 Minuten, jeweils mit Anfragen je
+Statusklasse, `avg_ms`, `p95_ms`, Bytes, WAF-Treffern, Fehlerlog-Einträgen) und den letzten Fehlern. Rolle: `viewer`.
+`{fqdn}` = `_` für unbekannte Namen.
+
+```json
+"events": [
+  {"time": "2026-12-11T15:02:01Z", "source": "error", "level": "error", "method": "GET", "path": "/api/orders",
+   "client": "203.0.113.9", "message": "connect() failed (111: Connection refused) while connecting to upstream"},
+  {"time": "2026-12-11T15:01:58Z", "source": "waf", "level": "blocked", "status": 403, "method": "GET", "path": "/search",
+   "client": "198.51.100.7", "message": "941100 XSS Attack Detected via libinjection (Regeln 941100, 949110)"},
+  {"time": "2026-12-11T15:01:40Z", "source": "access", "status": 502, "method": "GET", "path": "/login",
+   "client": "203.0.113.200", "message": "502 Bad Gateway (Upstream nicht erreichbar oder ungueltige Antwort)"}
+]
+```
+
+`source`: `access` = Antwort mit 5xx, `error` = nginx-Fehlerlog, `waf` = Coraza (`level` `blocked` oder `detected`).
+`404` für unbekannte Hosts, `409`, wenn das Monitoring aus ist.
+
+### GET /monitor/hosts/{fqdn}/live
+
+Live-Log als Server-Sent Events (`text/event-stream`). Jede neue Zeile des Hosts kommt als `data:` mit einem JSON-Objekt:
+Zugriffe mit `status`, `method`, `path`, `duration_ms`, `bytes`, `client`; Fehlerlog und WAF mit `level` und `message`.
+Alle 15 s folgt ein Kommentar als Lebenszeichen. Kommt der Empfänger nicht hinterher, verwirft nrpd Zeilen und meldet
+deren Zahl als Ereignis `lost`. Nur was ab dem Verbindungsaufbau passiert; nichts wird gespeichert. Rolle: `viewer`.
+
+```bash
+ncurl -N $API/monitor/hosts/app.example.com/live
+# : nrp live app.example.com
+# data: {"time":"2026-12-11T15:02:11Z","source":"access","status":200,"method":"GET","path":"/","client":"203.0.113.9","duration_ms":12,"bytes":612}
+# data: {"time":"2026-12-11T15:02:12Z","source":"error","level":"error","method":"GET","path":"/api","client":"203.0.113.9","message":"upstream timed out (110: Connection timed out) while reading response header from upstream"}
+```
+
+Browser-Clients mit Token nutzen `fetch` mit `Authorization`-Header statt `EventSource`, das keine eigenen Header kennt.
 
 ---
 
@@ -1435,6 +1534,11 @@ ncurl -X POST $API/render/reconcile
 | GET | `/settings` | viewer | Standardwerte lesen |
 | PATCH | `/settings` | admin | Standardwerte ändern |
 | GET | `/status` | viewer | Gesamtzustand |
+| GET | `/me` | viewer | Eigene Identität und Rolle |
+| GET | `/monitor` | viewer | Kennzahlen aller Hosts, aktive Verbindungen |
+| GET | `/monitor/hosts/{fqdn}` | viewer | Zeitreihen, Statuscodes, letzte Fehler eines Hosts |
+| GET | `/monitor/hosts/{fqdn}/live` | viewer | Live-Log (Server-Sent Events) |
+| GET | `/dns-provider-kinds` | viewer | Unterstützte DNS-Provider und ihre Felder |
 | GET | `/render/current` | admin | Aktive Konfiguration |
 | GET | `/render/generations` | admin | Historie der Generationen |
 | POST | `/render/rollback` | admin | Auf frühere Generation zurückschalten |

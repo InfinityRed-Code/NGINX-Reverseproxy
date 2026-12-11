@@ -20,6 +20,16 @@ Umsetzung von [`rewrite.md`](rewrite.md). Die Python-CLI (bis 3.2.0) liegt unver
 - **Reconciler**: rendert Generationen, prüft sie mit `nginx -t` und einem Coraza-Regelcheck, schaltet atomar um,
   behält die letzten 10 für `nrp render rollback`. Ein von `nginx -t` abgelehnter Host blockiert andere Änderungen nicht.
 - **ACME mit lego** (HTTP-01 über einen globalen Port-80-Server, ARI, Worker-Pool, Retry) statt certbot.
+- **WebUI (optional, `NRP_UI_ENABLED`)** unter `/ui/`: alle Funktionen der API, rollenabhängig, Anmeldung per
+  Client-Zertifikat im Browser oder API-Token. Ohne Build-Schritt eingebettet, strenge CSP; die API lehnt
+  Cross-Site-Anfragen aus Browsern ab (`Origin`, `Sec-Fetch-Site`).
+- **Monitoring je Host (`NRP_MONITOR_ENABLED`)**: nginx meldet Zugriffe und Fehler per syslog an nrpd; Anfragen,
+  Statuscodes, Antwortzeiten, zugeordnete Fehlerlog-Einträge und WAF-Treffer, aktive Verbindungen per `stub_status`.
+  Nur im Speicher, `GET /monitor`, `GET /monitor/hosts/{fqdn}`. Neu außerdem `GET /me` und `GET /dns-provider-kinds`.
+- **Auslastung von CPU und Arbeitsspeicher** (System aus `/proc`, NRP-Container aus der cgroup v2) in `GET /monitor`
+  und in der Übersicht des WebUI.
+- **Live-Log je Host** (`GET /monitor/hosts/{fqdn}/live`, Server-Sent Events), im WebUI auf der Host-Seite einschaltbar.
+- Generierte Enum-Konstanten in `internal/apigen` tragen immer den Typnamen (`WafModeOn`, `JobKindCertIssue`).
 - **DNS-01 und Wildcard-Zertifikate**: DNS-Provider für IONOS, Cloudflare und Azure DNS (`nrp dns`, `/dns-providers`),
   Zugangsdaten verschlüsselt. Zertifikate unter einer eingetragenen Zone laufen per DNS-01, sonst HTTP-01.
   Wildcards (`nrp wildcard`, `/wildcards`) decken alle Hosts eine Ebene darunter und die Domain selbst ab; diese Hosts
