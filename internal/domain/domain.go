@@ -68,6 +68,68 @@ func ValidateFQDN(fqdn string) error {
 	return nil
 }
 
+// WildcardPrefix leitet den Namen eines Wildcard-Zertifikats ein (*.example.com).
+const WildcardPrefix = "*."
+
+func IsWildcard(name string) bool { return strings.HasPrefix(name, WildcardPrefix) }
+
+// NormalizeWildcard akzeptiert "*.example.com" und "example.com" und liefert "*.example.com".
+func NormalizeWildcard(s string) string {
+	return WildcardPrefix + strings.TrimPrefix(NormalizeFQDN(s), WildcardPrefix)
+}
+
+// WildcardBase liefert die Domain unter dem Wildcard (*.example.com -> example.com).
+func WildcardBase(name string) string { return strings.TrimPrefix(name, WildcardPrefix) }
+
+func ValidateWildcard(name string) error {
+	if !IsWildcard(name) || ValidateFQDN(WildcardBase(name)) != nil {
+		return fmt.Errorf("ungueltiger Wildcard-Name %q (z. B. *.example.com)", name)
+	}
+	return nil
+}
+
+// WildcardCovers prueft, ob das Wildcard-Zertifikat name den Host fqdn abdeckt:
+// genau eine Ebene unter der Domain, mit includeApex auch die Domain selbst.
+func WildcardCovers(name string, includeApex bool, fqdn string) bool {
+	base := WildcardBase(name)
+	if fqdn == base {
+		return includeApex
+	}
+	label, ok := strings.CutSuffix(fqdn, "."+base)
+	return ok && label != "" && !strings.Contains(label, ".")
+}
+
+// ValidateZone prueft den Namen einer DNS-Zone.
+func ValidateZone(zone string) error {
+	if len(zone) > 253 || !fqdnRe.MatchString(zone) {
+		return fmt.Errorf("ungueltige DNS-Zone %q", zone)
+	}
+	return nil
+}
+
+// InZone prueft, ob name (FQDN oder *.domain) in der Zone liegt.
+func InZone(name, zone string) bool {
+	n := WildcardBase(name)
+	return n == zone || strings.HasSuffix(n, "."+zone)
+}
+
+// CertDirName ist das Verzeichnis eines Zertifikats auf tmpfs. Wildcards
+// erhalten ein Praefix, das in einem FQDN nicht vorkommen kann.
+func CertDirName(name string) string {
+	if IsWildcard(name) {
+		return "_wildcard." + WildcardBase(name)
+	}
+	return name
+}
+
+// ValidateDNSProviderName prueft den Namen eines DNS-Provider-Eintrags.
+func ValidateDNSProviderName(s string) error {
+	if !siteNameRe.MatchString(s) {
+		return fmt.Errorf("ungueltiger Name %q (a-z, 0-9, '-', max. 32 Zeichen)", s)
+	}
+	return nil
+}
+
 // ValidateUpstreamAddress akzeptiert IPv4, IPv6 oder einen Hostnamen. Der Wert
 // landet in proxy_pass und darf deshalb keine Sonderzeichen enthalten.
 func ValidateUpstreamAddress(addr string) error {

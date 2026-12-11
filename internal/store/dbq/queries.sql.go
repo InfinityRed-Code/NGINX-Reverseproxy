@@ -122,6 +122,32 @@ func (q *Queries) DeleteClient(ctx context.Context, name string) (int64, error) 
 	return result.RowsAffected()
 }
 
+const deleteDNSProvider = `-- name: DeleteDNSProvider :execrows
+DELETE FROM dns_providers WHERE name = ? AND version = ?
+`
+
+type DeleteDNSProviderParams struct {
+	Name    string
+	Version int64
+}
+
+func (q *Queries) DeleteDNSProvider(ctx context.Context, arg DeleteDNSProviderParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, deleteDNSProvider, arg.Name, arg.Version)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const deleteDNSZones = `-- name: DeleteDNSZones :exec
+DELETE FROM dns_zones WHERE provider = ?
+`
+
+func (q *Queries) DeleteDNSZones(ctx context.Context, provider string) error {
+	_, err := q.db.ExecContext(ctx, deleteDNSZones, provider)
+	return err
+}
+
 const deleteHost = `-- name: DeleteHost :execrows
 DELETE FROM hosts WHERE fqdn = ? AND version = ?
 `
@@ -150,6 +176,18 @@ type DeleteSiteParams struct {
 
 func (q *Queries) DeleteSite(ctx context.Context, arg DeleteSiteParams) (int64, error) {
 	result, err := q.db.ExecContext(ctx, deleteSite, arg.Name, arg.Version)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const deleteWildcard = `-- name: DeleteWildcard :execrows
+DELETE FROM wildcards WHERE name = ?
+`
+
+func (q *Queries) DeleteWildcard(ctx context.Context, name string) (int64, error) {
+	result, err := q.db.ExecContext(ctx, deleteWildcard, name)
 	if err != nil {
 		return 0, err
 	}
@@ -292,6 +330,25 @@ func (q *Queries) GetClientByName(ctx context.Context, name string) (ApiClient, 
 		&i.CreatedBy,
 		&i.CreatedAt,
 		&i.LastUsedAt,
+	)
+	return i, err
+}
+
+const getDNSProvider = `-- name: GetDNSProvider :one
+SELECT name, provider, config_json, secrets_enc, version, created_at, updated_at FROM dns_providers WHERE name = ?
+`
+
+func (q *Queries) GetDNSProvider(ctx context.Context, name string) (DnsProvider, error) {
+	row := q.db.QueryRowContext(ctx, getDNSProvider, name)
+	var i DnsProvider
+	err := row.Scan(
+		&i.Name,
+		&i.Provider,
+		&i.ConfigJson,
+		&i.SecretsEnc,
+		&i.Version,
+		&i.CreatedAt,
+		&i.UpdatedAt,
 	)
 	return i, err
 }
@@ -473,6 +530,24 @@ func (q *Queries) GetWgHub(ctx context.Context) (WgHub, error) {
 	return i, err
 }
 
+const getWildcard = `-- name: GetWildcard :one
+SELECT name, include_apex, status, status_detail, created_at, updated_at FROM wildcards WHERE name = ?
+`
+
+func (q *Queries) GetWildcard(ctx context.Context, name string) (Wildcard, error) {
+	row := q.db.QueryRowContext(ctx, getWildcard, name)
+	var i Wildcard
+	err := row.Scan(
+		&i.Name,
+		&i.IncludeApex,
+		&i.Status,
+		&i.StatusDetail,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
 const insertAudit = `-- name: InsertAudit :one
 INSERT INTO audit_log (ts, request_id, actor_type, actor_id, actor_fingerprint, source_ip, action, resource_type,
   resource_id, before_json, after_json, result, error, prev_hash, hash)
@@ -549,6 +624,46 @@ func (q *Queries) InsertClient(ctx context.Context, arg InsertClientParams) erro
 		arg.CreatedBy,
 		arg.CreatedAt,
 	)
+	return err
+}
+
+const insertDNSProvider = `-- name: InsertDNSProvider :exec
+INSERT INTO dns_providers (name, provider, config_json, secrets_enc, version, created_at, updated_at)
+VALUES (?, ?, ?, ?, 1, ?, ?)
+`
+
+type InsertDNSProviderParams struct {
+	Name       string
+	Provider   string
+	ConfigJson string
+	SecretsEnc []byte
+	CreatedAt  string
+	UpdatedAt  string
+}
+
+func (q *Queries) InsertDNSProvider(ctx context.Context, arg InsertDNSProviderParams) error {
+	_, err := q.db.ExecContext(ctx, insertDNSProvider,
+		arg.Name,
+		arg.Provider,
+		arg.ConfigJson,
+		arg.SecretsEnc,
+		arg.CreatedAt,
+		arg.UpdatedAt,
+	)
+	return err
+}
+
+const insertDNSZone = `-- name: InsertDNSZone :exec
+INSERT INTO dns_zones (zone, provider) VALUES (?, ?)
+`
+
+type InsertDNSZoneParams struct {
+	Zone     string
+	Provider string
+}
+
+func (q *Queries) InsertDNSZone(ctx context.Context, arg InsertDNSZoneParams) error {
+	_, err := q.db.ExecContext(ctx, insertDNSZone, arg.Zone, arg.Provider)
 	return err
 }
 
@@ -739,6 +854,31 @@ func (q *Queries) InsertToken(ctx context.Context, arg InsertTokenParams) error 
 		arg.ExpiresAt,
 		arg.CreatedBy,
 		arg.CreatedAt,
+	)
+	return err
+}
+
+const insertWildcard = `-- name: InsertWildcard :exec
+INSERT INTO wildcards (name, include_apex, status, status_detail, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)
+`
+
+type InsertWildcardParams struct {
+	Name         string
+	IncludeApex  int64
+	Status       string
+	StatusDetail *string
+	CreatedAt    string
+	UpdatedAt    string
+}
+
+func (q *Queries) InsertWildcard(ctx context.Context, arg InsertWildcardParams) error {
+	_, err := q.db.ExecContext(ctx, insertWildcard,
+		arg.Name,
+		arg.IncludeApex,
+		arg.Status,
+		arg.StatusDetail,
+		arg.CreatedAt,
+		arg.UpdatedAt,
 	)
 	return err
 }
@@ -975,6 +1115,69 @@ func (q *Queries) ListClients(ctx context.Context) ([]ApiClient, error) {
 			&i.CreatedAt,
 			&i.LastUsedAt,
 		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listDNSProviders = `-- name: ListDNSProviders :many
+SELECT name, provider, config_json, secrets_enc, version, created_at, updated_at FROM dns_providers ORDER BY name
+`
+
+// == dns ==
+func (q *Queries) ListDNSProviders(ctx context.Context) ([]DnsProvider, error) {
+	rows, err := q.db.QueryContext(ctx, listDNSProviders)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []DnsProvider
+	for rows.Next() {
+		var i DnsProvider
+		if err := rows.Scan(
+			&i.Name,
+			&i.Provider,
+			&i.ConfigJson,
+			&i.SecretsEnc,
+			&i.Version,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listDNSZones = `-- name: ListDNSZones :many
+SELECT zone, provider FROM dns_zones ORDER BY zone
+`
+
+func (q *Queries) ListDNSZones(ctx context.Context) ([]DnsZone, error) {
+	rows, err := q.db.QueryContext(ctx, listDNSZones)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []DnsZone
+	for rows.Next() {
+		var i DnsZone
+		if err := rows.Scan(&i.Zone, &i.Provider); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -1266,6 +1469,41 @@ func (q *Queries) ListTokens(ctx context.Context) ([]ApiToken, error) {
 	return items, nil
 }
 
+const listWildcards = `-- name: ListWildcards :many
+SELECT name, include_apex, status, status_detail, created_at, updated_at FROM wildcards ORDER BY name
+`
+
+// == wildcards ==
+func (q *Queries) ListWildcards(ctx context.Context) ([]Wildcard, error) {
+	rows, err := q.db.QueryContext(ctx, listWildcards)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []Wildcard
+	for rows.Next() {
+		var i Wildcard
+		if err := rows.Scan(
+			&i.Name,
+			&i.IncludeApex,
+			&i.Status,
+			&i.StatusDetail,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const maxGenerationID = `-- name: MaxGenerationID :one
 SELECT CAST(COALESCE(MAX(id), 0) AS INTEGER) FROM render_generations
 `
@@ -1372,6 +1610,27 @@ func (q *Queries) SetHostStatus(ctx context.Context, arg SetHostStatusParams) er
 	return err
 }
 
+const setWildcardStatus = `-- name: SetWildcardStatus :exec
+UPDATE wildcards SET status = ?, status_detail = ?, updated_at = ? WHERE name = ?
+`
+
+type SetWildcardStatusParams struct {
+	Status       string
+	StatusDetail *string
+	UpdatedAt    string
+	Name         string
+}
+
+func (q *Queries) SetWildcardStatus(ctx context.Context, arg SetWildcardStatusParams) error {
+	_, err := q.db.ExecContext(ctx, setWildcardStatus,
+		arg.Status,
+		arg.StatusDetail,
+		arg.UpdatedAt,
+		arg.Name,
+	)
+	return err
+}
+
 const touchClient = `-- name: TouchClient :exec
 UPDATE api_clients SET last_used_at = ? WHERE id = ?
 `
@@ -1419,6 +1678,33 @@ func (q *Queries) UpdateClientCert(ctx context.Context, arg UpdateClientCertPara
 		arg.Name,
 	)
 	return err
+}
+
+const updateDNSProvider = `-- name: UpdateDNSProvider :execrows
+UPDATE dns_providers SET config_json = ?, secrets_enc = ?, version = version + 1, updated_at = ?
+WHERE name = ? AND version = ?
+`
+
+type UpdateDNSProviderParams struct {
+	ConfigJson string
+	SecretsEnc []byte
+	UpdatedAt  string
+	Name       string
+	Version    int64
+}
+
+func (q *Queries) UpdateDNSProvider(ctx context.Context, arg UpdateDNSProviderParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, updateDNSProvider,
+		arg.ConfigJson,
+		arg.SecretsEnc,
+		arg.UpdatedAt,
+		arg.Name,
+		arg.Version,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }
 
 const updateHost = `-- name: UpdateHost :execrows

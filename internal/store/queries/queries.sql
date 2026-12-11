@@ -78,6 +78,49 @@ UPDATE certificates SET ari_renew_at = ? WHERE fqdn = ?;
 -- name: DeleteCertificate :execrows
 DELETE FROM certificates WHERE fqdn = ?;
 
+-- == dns ==
+-- name: ListDNSProviders :many
+SELECT * FROM dns_providers ORDER BY name;
+
+-- name: GetDNSProvider :one
+SELECT * FROM dns_providers WHERE name = ?;
+
+-- name: InsertDNSProvider :exec
+INSERT INTO dns_providers (name, provider, config_json, secrets_enc, version, created_at, updated_at)
+VALUES (?, ?, ?, ?, 1, ?, ?);
+
+-- name: UpdateDNSProvider :execrows
+UPDATE dns_providers SET config_json = ?, secrets_enc = ?, version = version + 1, updated_at = ?
+WHERE name = ? AND version = ?;
+
+-- name: DeleteDNSProvider :execrows
+DELETE FROM dns_providers WHERE name = ? AND version = ?;
+
+-- name: ListDNSZones :many
+SELECT * FROM dns_zones ORDER BY zone;
+
+-- name: InsertDNSZone :exec
+INSERT INTO dns_zones (zone, provider) VALUES (?, ?);
+
+-- name: DeleteDNSZones :exec
+DELETE FROM dns_zones WHERE provider = ?;
+
+-- == wildcards ==
+-- name: ListWildcards :many
+SELECT * FROM wildcards ORDER BY name;
+
+-- name: GetWildcard :one
+SELECT * FROM wildcards WHERE name = ?;
+
+-- name: InsertWildcard :exec
+INSERT INTO wildcards (name, include_apex, status, status_detail, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?);
+
+-- name: SetWildcardStatus :exec
+UPDATE wildcards SET status = ?, status_detail = ?, updated_at = ? WHERE name = ?;
+
+-- name: DeleteWildcard :execrows
+DELETE FROM wildcards WHERE name = ?;
+
 -- == acme ==
 -- name: GetAcmeAccount :one
 SELECT * FROM acme_accounts WHERE directory = ?;

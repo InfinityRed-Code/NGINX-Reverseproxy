@@ -22,9 +22,11 @@ import (
 	"github.com/go-acme/lego/v4/acme/api"
 	"github.com/go-acme/lego/v4/certcrypto"
 	"github.com/go-acme/lego/v4/certificate"
+	"github.com/go-acme/lego/v4/challenge/dns01"
 	"github.com/go-acme/lego/v4/lego"
 	"github.com/go-acme/lego/v4/registration"
 
+	"github.com/SoftENGINE-IT/NGINX-Reverseproxy/internal/dnsprov"
 	"github.com/SoftENGINE-IT/NGINX-Reverseproxy/internal/secrets"
 	"github.com/SoftENGINE-IT/NGINX-Reverseproxy/internal/store"
 	"github.com/SoftENGINE-IT/NGINX-Reverseproxy/internal/store/dbq"
@@ -66,16 +68,22 @@ func (a *account) GetPrivateKey() crypto.PrivateKey        { return a.key }
 
 // LegoIssuer implementiert Issuer mit go-acme/lego. Client und Account werden
 // beim ersten Gebrauch erzeugt; der Account-Schluessel liegt verschluesselt in der DB.
+// Der gemeinsame Client loest HTTP-01; jede DNS-01-Ausstellung erhaelt einen
+// eigenen Client mit dem DNS-Provider ihrer Zone.
 type LegoIssuer struct {
 	Directory string
 	Email     string
 	Webroot   string
 	CAFile    string
-	Store     *store.Store
-	Box       *secrets.Box
+	// DNSResolvers ersetzt die System-Resolver fuer die Propagationspruefung
+	// (z. B. bei Split-Horizon-DNS), Format host[:port].
+	DNSResolvers []string
+	Store        *store.Store
+	Box          *secrets.Box
 
 	mu     sync.Mutex
 	client *lego.Client
+	cfg    *lego.Config
 }
 
 func (l *LegoIssuer) httpClient() (*http.Client, error) {
@@ -141,6 +149,10 @@ func (l *LegoIssuer) get(ctx context.Context) (*lego.Client, error) {
 	if err := client.Challenge.SetHTTP01Provider(webroot{l.Webroot}); err != nil {
 		return nil, err
 	}
+	if len(l.DNSResolvers) > 0 {
+		// Die Option setzt eine paketweite Variable in lego: einmal hier, nicht je Client.
+		_ = dns01.AddRecursiveNameservers(l.DNSResolvers)(nil)
+	}
 	if !known {
 		reg, err := client.Registration.Register(registration.RegisterOptions{TermsOfServiceAgreed: true})
 		if err != nil {
@@ -163,16 +175,44 @@ func (l *LegoIssuer) get(ctx context.Context) (*lego.Client, error) {
 			return nil, err
 		}
 	}
-	l.client = client
+	l.client, l.cfg = client, cfg
 	return client, nil
 }
 
-func (l *LegoIssuer) Obtain(ctx context.Context, fqdn string) (*Issued, error) {
-	c, err := l.get(ctx)
+// dnsClient baut einen Client, der nur DNS-01 ueber den Provider der Zone loest.
+func (l *LegoIssuer) dnsClient(ctx context.Context, d *DNSChallenge) (*lego.Client, error) {
+	if _, err := l.get(ctx); err != nil {
+		return nil, err
+	}
+	l.mu.Lock()
+	cfg := l.cfg
+	l.mu.Unlock()
+	client, err := lego.NewClient(cfg)
+	if err != nil {
+		return nil, fmt.Errorf("ACME-Verzeichnis %s: %w", l.Directory, err)
+	}
+	p, err := dnsprov.New(d.Kind, d.Config, d.Secrets)
+	if err != nil {
+		return nil, fmt.Errorf("DNS-Provider %s: %w", d.Provider, err)
+	}
+	if err := client.Challenge.SetDNS01Provider(p); err != nil {
+		return nil, err
+	}
+	return client, nil
+}
+
+func (l *LegoIssuer) Obtain(ctx context.Context, req Request) (*Issued, error) {
+	var c *lego.Client
+	var err error
+	if req.DNS != nil {
+		c, err = l.dnsClient(ctx, req.DNS)
+	} else {
+		c, err = l.get(ctx)
+	}
 	if err != nil {
 		return nil, err
 	}
-	res, err := c.Certificate.Obtain(certificate.ObtainRequest{Domains: []string{fqdn}, Bundle: true})
+	res, err := c.Certificate.Obtain(certificate.ObtainRequest{Domains: req.Domains, Bundle: true})
 	if err != nil {
 		return nil, err
 	}

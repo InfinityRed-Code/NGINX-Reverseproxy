@@ -105,7 +105,7 @@ func (a *app) rootCmd() *cobra.Command {
 	pf.StringVar(&a.profile, "profile", os.Getenv("NRP_PROFILE"), "Profil aus ~/.config/nrp/config.yaml")
 	pf.StringVarP(&a.output, "output", "o", "table", "Ausgabeformat: table, json oder yaml")
 
-	root.AddCommand(a.serveCmd(), a.healthCmd(), a.doctorCmd(), a.hostCmd(), a.listAliasCmd(), a.certCmd(), a.siteCmd(),
+	root.AddCommand(a.serveCmd(), a.healthCmd(), a.doctorCmd(), a.hostCmd(), a.listAliasCmd(), a.certCmd(), a.wildcardCmd(), a.dnsCmd(), a.siteCmd(),
 		a.wafCmd(), a.settingsCmd(), a.statusCmd(), a.jobCmd(), a.auditCmd(), a.renderCmd(), a.clientCmd(),
 		a.tokenCmd(), a.caCmd(), a.backupCmd(), a.exportCmd(), a.applyCmd(), a.importCmd())
 	return root

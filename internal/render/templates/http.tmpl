@@ -71,8 +71,8 @@ server {
     http2 on;
     server_name {{.FQDN}};
 
-    ssl_certificate {{.CertsDir}}/{{.FQDN}}/fullchain.pem;
-    ssl_certificate_key {{.CertsDir}}/{{.FQDN}}/privkey.pem;
+    ssl_certificate {{.CertsDir}}/{{.CertDir}}/fullchain.pem;
+    ssl_certificate_key {{.CertsDir}}/{{.CertDir}}/privkey.pem;
 
     include {{.GenDir}}/snippets/hsts-{{.FQDN}}.conf;
 

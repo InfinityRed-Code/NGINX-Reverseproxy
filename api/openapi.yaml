@@ -13,6 +13,7 @@ security:
 tags:
   - {name: hosts}
   - {name: certificates}
+  - {name: dns}
   - {name: sites}
   - {name: waf}
   - {name: system}
@@ -111,6 +112,96 @@ paths:
       parameters: [{$ref: '#/components/parameters/IdempotencyKey'}]
       responses:
         '202': {description: Job gestartet, content: {application/json: {schema: {$ref: '#/components/schemas/Job'}}}}
+        default: {$ref: '#/components/responses/Problem'}
+
+  /wildcards:
+    get:
+      operationId: listWildcards
+      tags: [certificates]
+      responses:
+        '200': {description: OK, content: {application/json: {schema: {$ref: '#/components/schemas/WildcardList'}}}}
+        default: {$ref: '#/components/responses/Problem'}
+    post:
+      operationId: createWildcard
+      description: |
+        Fordert ein Wildcard-Zertifikat an (DNS-01 ueber den DNS-Provider der Zone).
+        Hosts genau eine Ebene darunter (und mit include_apex die Domain selbst)
+        nutzen es automatisch statt eines eigenen Zertifikats.
+      tags: [certificates]
+      security: [{mtls: [operator]}]
+      parameters: [{$ref: '#/components/parameters/IdempotencyKey'}]
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/WildcardInput'}}}}
+      responses:
+        '201': {description: Angelegt; Zertifikatsjob gestartet, content: {application/json: {schema: {$ref: '#/components/schemas/WildcardCreated'}}}}
+        default: {$ref: '#/components/responses/Problem'}
+  /wildcards/{name}:
+    parameters: [{name: name, in: path, required: true, description: '*.example.com oder example.com', schema: {type: string}}]
+    get:
+      operationId: getWildcard
+      tags: [certificates]
+      responses:
+        '200': {description: OK, content: {application/json: {schema: {$ref: '#/components/schemas/Wildcard'}}}}
+        default: {$ref: '#/components/responses/Problem'}
+    delete:
+      operationId: deleteWildcard
+      description: Entfernt den Wildcard; Hosts darunter erhalten wieder eigene Zertifikate.
+      tags: [certificates]
+      security: [{mtls: [operator]}]
+      parameters: [{name: revoke, in: query, schema: {type: boolean, default: false}}]
+      responses:
+        '204': {description: Entfernt}
+        '202': {description: Entfernt; Widerruf als Job gestartet, content: {application/json: {schema: {$ref: '#/components/schemas/Job'}}}}
+        default: {$ref: '#/components/responses/Problem'}
+
+  /dns-providers:
+    get:
+      operationId: listDnsProviders
+      tags: [dns]
+      responses:
+        '200': {description: OK, content: {application/json: {schema: {$ref: '#/components/schemas/DnsProviderList'}}}}
+        default: {$ref: '#/components/responses/Problem'}
+    post:
+      operationId: createDnsProvider
+      description: |
+        Traegt einen DNS-Provider fuer die DNS-01-Challenge ein. Zertifikate unter
+        seinen Zonen laufen danach per DNS-01. Zugangsdaten (secrets) werden
+        verschluesselt gespeichert und nie ausgegeben.
+      tags: [dns]
+      security: [{mtls: [admin]}]
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/DnsProviderInput'}}}}
+      responses:
+        '201': {description: Angelegt, content: {application/json: {schema: {$ref: '#/components/schemas/DnsProvider'}}}}
+        default: {$ref: '#/components/responses/Problem'}
+  /dns-providers/{name}:
+    parameters: [{$ref: '#/components/parameters/Name'}]
+    get:
+      operationId: getDnsProvider
+      tags: [dns]
+      responses:
+        '200': {description: OK, content: {application/json: {schema: {$ref: '#/components/schemas/DnsProvider'}}}}
+        default: {$ref: '#/components/responses/Problem'}
+    patch:
+      operationId: patchDnsProvider
+      description: |
+        JSON Merge Patch auf DnsProviderInput. In secrets setzt ein Wert das Feld,
+        null entfernt es; nicht genannte Zugangsdaten bleiben erhalten.
+      tags: [dns]
+      security: [{mtls: [admin]}]
+      parameters: [{$ref: '#/components/parameters/IfMatch'}]
+      requestBody:
+        required: true
+        content:
+          application/merge-patch+json: {schema: {type: object, additionalProperties: true}}
+      responses:
+        '200': {description: OK, content: {application/json: {schema: {$ref: '#/components/schemas/DnsProvider'}}}}
+        default: {$ref: '#/components/responses/Problem'}
+    delete:
+      operationId: deleteDnsProvider
+      tags: [dns]
+      security: [{mtls: [admin]}]
+      parameters: [{$ref: '#/components/parameters/IfMatch'}]
+      responses:
+        '204': {description: Geloescht}
         default: {$ref: '#/components/responses/Problem'}
 
   /sites:
@@ -461,8 +552,9 @@ components:
         acme_email: {type: string, nullable: true}
     CertificateSummary:
       type: object
-      required: [not_after, issuer]
+      required: [name, not_after, issuer]
       properties:
+        name: {type: string, description: 'Name des Zertifikats; bei einem Wildcard z. B. *.example.com'}
         not_after: {type: string, format: date-time}
         issuer: {type: string}
     Host:
@@ -507,12 +599,70 @@ components:
         source: {type: string, enum: [acme, imported]}
         updated_at: {type: string, format: date-time}
         days_left: {type: integer}
+        names: {type: array, items: {type: string}, description: Namen im Zertifikat (SAN)}
         chain_pem: {type: string, description: Nur in der Detailansicht}
     CertificateList:
       type: object
       required: [items]
       properties:
         items: {type: array, items: {$ref: '#/components/schemas/Certificate'}}
+    WildcardInput:
+      type: object
+      required: [name]
+      properties:
+        name: {type: string, description: '*.example.com (example.com wird als *.example.com gelesen)'}
+        include_apex: {type: boolean, default: true, description: example.com zusaetzlich ins Zertifikat aufnehmen}
+    Wildcard:
+      type: object
+      required: [name, include_apex, status, hosts, created_at, updated_at]
+      properties:
+        name: {type: string}
+        include_apex: {type: boolean}
+        dns_provider: {type: string, nullable: true, description: DNS-Provider der Zone (null = keiner eingetragen)}
+        status: {type: string, enum: [pending_certificate, active, error]}
+        status_detail: {type: string, nullable: true}
+        certificate: {allOf: [{$ref: '#/components/schemas/CertificateSummary'}], nullable: true}
+        hosts: {type: array, items: {type: string}, description: 'Hosts, die das Zertifikat nutzen'}
+        created_at: {type: string, format: date-time}
+        updated_at: {type: string, format: date-time}
+    WildcardCreated:
+      type: object
+      required: [wildcard]
+      properties:
+        wildcard: {$ref: '#/components/schemas/Wildcard'}
+        job: {$ref: '#/components/schemas/Job'}
+    WildcardList:
+      type: object
+      required: [items]
+      properties:
+        items: {type: array, items: {$ref: '#/components/schemas/Wildcard'}}
+    DnsProviderKind: {type: string, enum: [azure, cloudflare, ionos]}
+    DnsProviderInput:
+      type: object
+      required: [name, provider, zones]
+      properties:
+        name: {type: string}
+        provider: {$ref: '#/components/schemas/DnsProviderKind'}
+        zones: {type: array, minItems: 1, items: {type: string}, description: DNS-Zonen beim Provider; jede Zone gehoert genau einem Eintrag}
+        config: {type: object, additionalProperties: {type: string}, description: Nicht geheime Felder (z. B. tenant_id bei Azure)}
+        secrets: {type: object, additionalProperties: {type: string}, description: Zugangsdaten; werden verschluesselt gespeichert und nie ausgegeben}
+    DnsProvider:
+      type: object
+      required: [name, provider, zones, config, secrets_set, version, created_at, updated_at]
+      properties:
+        name: {type: string}
+        provider: {$ref: '#/components/schemas/DnsProviderKind'}
+        zones: {type: array, items: {type: string}}
+        config: {type: object, additionalProperties: {type: string}}
+        secrets_set: {type: array, items: {type: string}, description: Namen der gesetzten Zugangsdaten}
+        version: {type: integer, format: int64}
+        created_at: {type: string, format: date-time}
+        updated_at: {type: string, format: date-time}
+    DnsProviderList:
+      type: object
+      required: [items]
+      properties:
+        items: {type: array, items: {$ref: '#/components/schemas/DnsProvider'}}
     SiteInput:
       type: object
       required: [name]

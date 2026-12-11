@@ -35,8 +35,13 @@ func newCLI(t *testing.T) *cliEnv {
 
 // run fuehrt einen Befehl wie 'docker exec nrp nrp --offline ...' aus (ohne TTY).
 func (e *cliEnv) run(args ...string) (stdout, stderr string, err error) {
+	return e.runIn("", args...)
+}
+
+// runIn wie run, mit stdin.
+func (e *cliEnv) runIn(stdin string, args ...string) (stdout, stderr string, err error) {
 	var out, errOut bytes.Buffer
-	a := &app{version: "test", cfg: e.cfg, out: &out, errOut: &errOut, in: strings.NewReader("")}
+	a := &app{version: "test", cfg: e.cfg, out: &out, errOut: &errOut, in: strings.NewReader(stdin)}
 	root := a.rootCmd()
 	root.SetArgs(append([]string{"--offline"}, args...))
 	root.SetOut(&out)
@@ -192,5 +197,42 @@ func TestParseWhen(t *testing.T) {
 		if _, err := parseWhen(bad); err == nil {
 			t.Errorf("%q sollte abgelehnt werden", bad)
 		}
+	}
+}
+
+func TestOfflineDNSAndWildcard(t *testing.T) {
+	e := newCLI(t)
+	// Geheime Werte kommen von stdin (in Feldreihenfolge) und erscheinen nie in der Ausgabe.
+	out, errOut, err := e.runIn("cf-geheim\nzone-geheim\n", "dns", "add", "cf", "--provider", "cloudflare", "--zone", "example.com",
+		"--zone-token", "-", "--api-token", "-")
+	if err != nil || strings.Contains(out+errOut, "geheim") || !strings.Contains(out, "api_token, zone_token") {
+		t.Fatalf("dns add: %v\n%s%s", err, out, errOut)
+	}
+	e.fails("gibt es fuer cloudflare nicht", "dns", "add", "x", "--provider", "cloudflare", "--zone", "example.org", "--api-key", "k")
+	e.fails("--api-key fehlt", "dns", "add", "io", "--provider", "ionos", "--zone", "example.org")
+	e.fails("gehoert bereits", "dns", "add", "io", "--provider", "ionos", "--zone", "example.com", "--api-key", "a.b")
+
+	e.fails("kein DNS-Provider", "wildcard", "add", "example.org")
+	out = e.ok("wildcard", "add", "example.com")
+	if !strings.Contains(out, "*.example.com") || !strings.Contains(out, "cf") || !strings.Contains(out, "pending_certificate") {
+		t.Fatalf("wildcard add:\n%s", out)
+	}
+	e.ok("host", "add", "app.example.com", "-i", "192.168.1.10", "-p", "8080")
+	if out = e.ok("wildcard", "show", "*.example.com"); !strings.Contains(out, "app.example.com") {
+		t.Errorf("wildcard show:\n%s", out)
+	}
+
+	if out = e.ok("dns", "set", "cf", "--zone-token", ""); strings.Contains(out, "zone_token") || !strings.Contains(out, "api_token") {
+		t.Errorf("dns set (zone_token entfernen):\n%s", out)
+	}
+	if exp := e.ok("export"); !strings.Contains(exp, "wildcards:") || !strings.Contains(exp, "'*.example.com'") {
+		t.Errorf("export ohne Wildcards:\n%s", exp)
+	}
+	e.fails("braucht einen DNS-Provider", "dns", "remove", "cf")
+	e.fails("--yes", "wildcard", "remove", "example.com")
+	e.ok("wildcard", "remove", "example.com", "--yes")
+	e.ok("dns", "remove", "cf")
+	if out = e.ok("dns", "list"); !strings.Contains(out, "Keine DNS-Provider") {
+		t.Errorf("dns list:\n%s", out)
 	}
 }

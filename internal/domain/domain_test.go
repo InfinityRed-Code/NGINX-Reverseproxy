@@ -93,3 +93,49 @@ func TestMisc(t *testing.T) {
 		t.Error("AddressInSubnets falsch")
 	}
 }
+
+func TestWildcards(t *testing.T) {
+	for in, want := range map[string]string{"example.com": "*.example.com", "*.Example.COM.": "*.example.com", " *.a.example.com ": "*.a.example.com"} {
+		if got := NormalizeWildcard(in); got != want {
+			t.Errorf("NormalizeWildcard(%q) = %q, erwartet %q", in, got, want)
+		}
+	}
+	for _, ok := range []string{"*.example.com", "*.a.b.example.de"} {
+		if err := ValidateWildcard(ok); err != nil {
+			t.Errorf("%s: %v", ok, err)
+		}
+	}
+	for _, bad := range []string{"example.com", "*.com", "*.*.example.com", "*.exa mple.com", "**.example.com", "*."} {
+		if ValidateWildcard(bad) == nil {
+			t.Errorf("%q haette abgelehnt werden muessen", bad)
+		}
+	}
+	cases := []struct {
+		fqdn       string
+		apex, want bool
+	}{
+		{"app.example.com", true, true},
+		{"app.example.com", false, true},
+		{"example.com", true, true},
+		{"example.com", false, false},
+		{"a.b.example.com", true, false},
+		{"badexample.com", true, false},
+		{"app.example.org", true, false},
+	}
+	for _, c := range cases {
+		if got := WildcardCovers("*.example.com", c.apex, c.fqdn); got != c.want {
+			t.Errorf("WildcardCovers(*.example.com, apex=%v, %s) = %v", c.apex, c.fqdn, got)
+		}
+	}
+	if !InZone("*.example.com", "example.com") || !InZone("a.b.example.com", "example.com") || InZone("badexample.com", "example.com") ||
+		InZone("*.example.com", "a.example.com") {
+		t.Error("InZone")
+	}
+	if CertDirName("*.example.com") != "_wildcard.example.com" || CertDirName("app.example.com") != "app.example.com" {
+		t.Error("CertDirName")
+	}
+	// Das Verzeichnis eines Wildcards kann nie mit einem Host-FQDN kollidieren.
+	if ValidateFQDN(CertDirName("*.example.com")) == nil {
+		t.Error("Wildcard-Verzeichnis ist ein gueltiger FQDN")
+	}
+}

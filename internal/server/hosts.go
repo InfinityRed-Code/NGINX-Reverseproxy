@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/SoftENGINE-IT/NGINX-Reverseproxy/internal/acme"
 	"github.com/SoftENGINE-IT/NGINX-Reverseproxy/internal/apigen"
 	"github.com/SoftENGINE-IT/NGINX-Reverseproxy/internal/domain"
 	"github.com/SoftENGINE-IT/NGINX-Reverseproxy/internal/jobs"
@@ -29,7 +30,7 @@ func hostAPI(h dbq.Host, cert *dbq.Certificate) apigen.Host {
 		}
 	}
 	if cert != nil {
-		out.Certificate = &apigen.CertificateSummary{NotAfter: store.ParseTime(cert.NotAfter), Issuer: cert.Issuer}
+		out.Certificate = certSummary(*cert)
 	}
 	return out
 }
@@ -40,8 +41,13 @@ func hostInputOf(h apigen.Host) apigen.HostInput {
 		Waf: &h.Waf, ClientMaxBodySize: h.ClientMaxBodySize, Hsts: h.Hsts, AcmeEmail: h.AcmeEmail}
 }
 
+// hostWithCert liefert den Host mit dem Zertifikat, das er nutzt (eigenes oder Wildcard).
 func (s *Server) hostWithCert(t *tx, h dbq.Host) apigen.Host {
-	if c, err := t.q.GetCertificate(t.ctx, h.Fqdn); err == nil {
+	certs, err := store.LoadCertState(t.ctx, t.q)
+	if err != nil {
+		return hostAPI(h, nil)
+	}
+	if c, ok := certs.For(h.Fqdn); ok {
 		return hostAPI(h, &c)
 	}
 	return hostAPI(h, nil)
@@ -100,17 +106,26 @@ func (s *Server) buildHost(t *tx, fqdn string, in apigen.HostInput) (dbq.Host, e
 	return h, nil
 }
 
-func (s *Server) hasValidCert(t *tx, fqdn string) bool {
-	c, err := t.q.GetCertificate(t.ctx, fqdn)
-	return err == nil && store.ParseTime(c.NotAfter).After(time.Now())
+// hasValidCert prueft, ob der Host ein gueltiges Zertifikat hat (eigenes oder
+// Wildcard) und ob ein angeforderter Wildcard ihn abdeckt.
+func (s *Server) hasValidCert(t *tx, fqdn string) (valid, covered bool) {
+	certs, err := store.LoadCertState(t.ctx, t.q)
+	if err != nil {
+		return false, false
+	}
+	c, ok := certs.For(fqdn)
+	_, covered = store.CoveringWildcard(certs.Wildcards, fqdn)
+	return ok && store.ParseTime(c.NotAfter).After(time.Now()), covered
 }
 
-// insertHost legt den Host an und startet bei Bedarf den Zertifikatsjob.
+// insertHost legt den Host an und startet bei Bedarf den Zertifikatsjob. Ein
+// Host unter einem angeforderten Wildcard wartet auf dessen Zertifikat.
 func (s *Server) insertHost(t *tx, h dbq.Host, action string) (apigen.Host, *dbq.Job, error) {
 	now := store.Now()
 	h.Status, h.CreatedAt, h.UpdatedAt, h.Version = domain.HostPending, now, now, 1
 	var job *dbq.Job
-	if s.hasValidCert(t, h.Fqdn) {
+	valid, covered := s.hasValidCert(t, h.Fqdn)
+	if valid {
 		h.Status = domain.HostActive
 	}
 	if err := t.q.InsertHost(t.ctx, dbq.InsertHostParams{Fqdn: h.Fqdn, UpstreamScheme: h.UpstreamScheme,
@@ -119,7 +134,7 @@ func (s *Server) insertHost(t *tx, h dbq.Host, action string) (apigen.Host, *dbq
 		AcmeEmail: h.AcmeEmail, Status: h.Status, CreatedAt: now, UpdatedAt: now}); err != nil {
 		return apigen.Host{}, nil, err
 	}
-	if h.Status == domain.HostPending {
+	if h.Status == domain.HostPending && !covered {
 		j, err := jobs.Enqueue(t.ctx, t.q, jobs.CertIssue, h.Fqdn, t.base.ActorType+":"+t.base.ActorID)
 		if err != nil {
 			return apigen.Host{}, nil, err
@@ -135,7 +150,7 @@ func (s *Server) updateHost(t *tx, old dbq.Host, h dbq.Host, action string) (api
 	if old.Status == domain.HostError {
 		// Eine Aenderung gibt dem Host eine neue Chance (hebt die Quarantaene auf).
 		h.Status, h.StatusDetail = domain.HostPending, nil
-		if s.hasValidCert(t, h.Fqdn) {
+		if valid, _ := s.hasValidCert(t, h.Fqdn); valid {
 			h.Status = domain.HostActive
 		}
 	}
@@ -162,14 +177,10 @@ func (s *Server) ListHosts(w http.ResponseWriter, r *http.Request, params apigen
 		s.writeError(w, r, err)
 		return
 	}
-	certs, err := q.ListCertificates(ctx)
+	certs, err := store.LoadCertState(ctx, q)
 	if err != nil {
 		s.writeError(w, r, err)
 		return
-	}
-	byName := make(map[string]*dbq.Certificate, len(certs))
-	for i := range certs {
-		byName[certs[i].Fqdn] = &certs[i]
 	}
 	limit := 100
 	if params.Limit != nil {
@@ -185,7 +196,11 @@ func (s *Server) ListHosts(w http.ResponseWriter, r *http.Request, params apigen
 			out.NextCursor = &last
 			break
 		}
-		out.Items = append(out.Items, hostAPI(h, byName[h.Fqdn]))
+		var cert *dbq.Certificate
+		if c, ok := certs.For(h.Fqdn); ok {
+			cert = &c
+		}
+		out.Items = append(out.Items, hostAPI(h, cert))
 	}
 	writeJSON(w, http.StatusOK, out)
 }
@@ -241,8 +256,10 @@ func (s *Server) GetHost(w http.ResponseWriter, r *http.Request, fqdn apigen.Fqd
 		return
 	}
 	var cert *dbq.Certificate
-	if c, err := q.GetCertificate(r.Context(), fqdn); err == nil {
-		cert = &c
+	if certs, err := store.LoadCertState(r.Context(), q); err == nil {
+		if c, ok := certs.For(fqdn); ok {
+			cert = &c
+		}
 	}
 	w.Header().Set("ETag", etag(h.Version))
 	writeJSON(w, http.StatusOK, hostAPI(h, cert))
@@ -354,9 +371,11 @@ func (s *Server) DeleteHost(w http.ResponseWriter, r *http.Request, fqdn apigen.
 			return errf(http.StatusPreconditionFailed, "Host wurde zwischenzeitlich geaendert")
 		}
 		after := map[string]any{"keep_cert": flag(params.KeepCert), "revoke": flag(params.Revoke)}
+		// Nur das eigene Zertifikat des Hosts; ein Wildcard-Zertifikat bleibt unberuehrt.
+		_, ownErr := t.q.GetCertificate(t.ctx, fqdn)
 		switch {
 		case flag(params.KeepCert):
-		case flag(params.Revoke) && before.Certificate != nil:
+		case flag(params.Revoke) && ownErr == nil:
 			// Der Job widerruft bei der CA und entfernt das Zertifikat danach.
 			if _, err := jobs.Enqueue(t.ctx, t.q, jobs.CertRevoke, fqdn, t.base.ActorType+":"+t.base.ActorID); err != nil {
 				return err
@@ -385,6 +404,9 @@ func certAPI(c dbq.Certificate, withChain bool) apigen.Certificate {
 	out := apigen.Certificate{Fqdn: c.Fqdn, NotBefore: store.ParseTime(c.NotBefore), NotAfter: na,
 		AriRenewAt: timePtr(c.AriRenewAt), Issuer: c.Issuer, Source: apigen.CertificateSource(c.Source),
 		UpdatedAt: store.ParseTime(c.UpdatedAt), DaysLeft: int(time.Until(na).Hours() / 24)}
+	if leaf, err := acme.ParseLeaf(c.ChainPem); err == nil {
+		out.Names = &leaf.DNSNames
+	}
 	if withChain {
 		out.ChainPem = &c.ChainPem
 	}
@@ -405,7 +427,7 @@ func (s *Server) ListCertificates(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) GetCertificate(w http.ResponseWriter, r *http.Request, fqdn apigen.Fqdn) {
-	fqdn = domain.NormalizeFQDN(fqdn)
+	fqdn = certName(fqdn)
 	c, err := s.d.Store.Read().GetCertificate(r.Context(), fqdn)
 	if isNoRows(err) {
 		s.writeError(w, r, notFound("Zertifikat", fqdn))
@@ -417,14 +439,32 @@ func (s *Server) GetCertificate(w http.ResponseWriter, r *http.Request, fqdn api
 	writeJSON(w, http.StatusOK, certAPI(c, true))
 }
 
+// certName normalisiert den Namen eines Zertifikats (FQDN oder Wildcard).
+func certName(name string) string {
+	if domain.IsWildcard(domain.NormalizeFQDN(name)) {
+		return domain.NormalizeWildcard(name)
+	}
+	return domain.NormalizeFQDN(name)
+}
+
 func (s *Server) RenewCertificate(w http.ResponseWriter, r *http.Request, fqdn apigen.Fqdn, _ apigen.RenewCertificateParams) {
-	fqdn = domain.NormalizeFQDN(fqdn)
+	fqdn = certName(fqdn)
 	var job dbq.Job
 	ok := s.mutate(w, r, "certificate.renew_request", "certificate", fqdn, func(t *tx) error {
-		if _, err := t.q.GetHost(t.ctx, fqdn); isNoRows(err) {
+		if domain.IsWildcard(fqdn) {
+			if _, err := t.q.GetWildcard(t.ctx, fqdn); isNoRows(err) {
+				return notFound("Wildcard", fqdn)
+			} else if err != nil {
+				return err
+			}
+		} else if _, err := t.q.GetHost(t.ctx, fqdn); isNoRows(err) {
 			return notFound("Host", fqdn)
 		} else if err != nil {
 			return err
+		} else if ws, err := t.q.ListWildcards(t.ctx); err != nil {
+			return err
+		} else if cw, covered := store.CoveringWildcard(ws, fqdn); covered {
+			return errf(http.StatusConflict, "%s nutzt das Wildcard-Zertifikat %s; stattdessen dieses erneuern", fqdn, cw.Name)
 		}
 		for _, k := range []string{jobs.CertIssue, jobs.CertRenew} {
 			if open, err := jobs.HasOpen(t.ctx, t.q, k, fqdn); err != nil {
@@ -448,7 +488,7 @@ func (s *Server) RenewCertificate(w http.ResponseWriter, r *http.Request, fqdn a
 }
 
 func (s *Server) DeleteCertificate(w http.ResponseWriter, r *http.Request, fqdn apigen.Fqdn, params apigen.DeleteCertificateParams) {
-	fqdn = domain.NormalizeFQDN(fqdn)
+	fqdn = certName(fqdn)
 	var job *dbq.Job
 	ok := s.mutate(w, r, "certificate.delete", "certificate", fqdn, func(t *tx) error {
 		c, err := t.q.GetCertificate(t.ctx, fqdn)
@@ -469,9 +509,29 @@ func (s *Server) DeleteCertificate(w http.ResponseWriter, r *http.Request, fqdn 
 		if _, err := t.q.DeleteCertificate(t.ctx, fqdn); err != nil {
 			return err
 		}
-		// Ein noch vorhandener Host braucht wieder ein Zertifikat.
-		if h, err := t.q.GetHost(t.ctx, fqdn); err == nil {
-			detail := "Zertifikat wurde entfernt"
+		// Hosts, die das Zertifikat genutzt haben, brauchen wieder eines.
+		detail := "Zertifikat wurde entfernt"
+		if domain.IsWildcard(fqdn) {
+			if err := t.q.SetWildcardStatus(t.ctx, dbq.SetWildcardStatusParams{Status: domain.HostPending, StatusDetail: &detail,
+				UpdatedAt: store.Now(), Name: fqdn}); err != nil {
+				return err
+			}
+		}
+		certs, err := store.LoadCertState(t.ctx, t.q)
+		if err != nil {
+			return err
+		}
+		hosts, err := t.q.ListHosts(t.ctx)
+		if err != nil {
+			return err
+		}
+		for _, h := range hosts {
+			if h.Fqdn != fqdn && !(domain.IsWildcard(fqdn) && domain.WildcardCovers(fqdn, true, h.Fqdn)) {
+				continue
+			}
+			if c, ok := certs.For(h.Fqdn); ok && store.ParseTime(c.NotAfter).After(time.Now()) {
+				continue
+			}
 			if err := t.q.SetHostStatus(t.ctx, dbq.SetHostStatusParams{Status: domain.HostPending, StatusDetail: &detail, Fqdn: h.Fqdn}); err != nil {
 				return err
 			}

@@ -20,16 +20,18 @@ import (
 	"github.com/SoftENGINE-IT/NGINX-Reverseproxy/internal/importer"
 )
 
-// document ist das Format von 'nrp export' / 'nrp apply -f' (GitOps).
+// document ist das Format von 'nrp export' / 'nrp apply -f' (GitOps). DNS-Provider
+// fehlen bewusst: sie enthalten Zugangsdaten (nrp dns add).
 type document struct {
-	Settings *apigen.Settings   `json:"settings,omitempty"`
-	Waf      *apigen.WafInput   `json:"waf,omitempty"`
-	Hosts    []apigen.HostInput `json:"hosts"`
+	Settings  *apigen.Settings       `json:"settings,omitempty"`
+	Waf       *apigen.WafInput       `json:"waf,omitempty"`
+	Wildcards []apigen.WildcardInput `json:"wildcards,omitempty"`
+	Hosts     []apigen.HostInput     `json:"hosts"`
 }
 
 func (a *app) exportCmd() *cobra.Command {
 	return &cobra.Command{
-		Use: "export", Short: "Settings, WAF und Hosts deklarativ ausgeben (YAML; -o json fuer JSON)", Args: cobra.NoArgs,
+		Use: "export", Short: "Settings, WAF, Wildcards und Hosts deklarativ ausgeben (YAML; -o json fuer JSON)", Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			ctx := ctxOf(cmd)
 			c, err := a.api()
@@ -48,7 +50,14 @@ func (a *app) exportCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			wcs, _, err := do[apigen.WildcardList](c.ListWildcards(ctx))
+			if err != nil {
+				return err
+			}
 			doc := document{Settings: st, Waf: &apigen.WafInput{Mode: &waf.Mode, Overrides: &waf.Overrides}, Hosts: []apigen.HostInput{}}
+			for _, wc := range wcs.Items {
+				doc.Wildcards = append(doc.Wildcards, apigen.WildcardInput{Name: wc.Name, IncludeApex: ptr(wc.IncludeApex)})
+			}
 			for _, h := range hosts {
 				doc.Hosts = append(doc.Hosts, apigen.HostInput{Fqdn: ptr(h.Fqdn), Upstream: h.Upstream, ExternalPort: ptr(h.ExternalPort),
 					Websockets: ptr(h.Websockets), Waf: ptr(h.Waf), ClientMaxBodySize: h.ClientMaxBodySize, Hsts: h.Hsts, AcmeEmail: h.AcmeEmail})
@@ -95,7 +104,7 @@ func (a *app) applyCmd() *cobra.Command {
 		},
 	}
 	cmd.Flags().StringVarP(&file, "file", "f", "", "YAML- oder JSON-Datei ('-' fuer stdin)")
-	cmd.Flags().BoolVar(&prune, "prune", false, "Hosts entfernen, die nicht in der Datei stehen (Zertifikate bleiben erhalten)")
+	cmd.Flags().BoolVar(&prune, "prune", false, "Hosts und Wildcards entfernen, die nicht in der Datei stehen (Host-Zertifikate bleiben erhalten)")
 	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "Nur anzeigen, was geaendert wuerde")
 	_ = cmd.MarkFlagRequired("file")
 	return cmd
@@ -146,6 +155,35 @@ func (a *app) applyDoc(ctx context.Context, doc document, prune, dryRun bool) er
 			}
 		}
 	}
+	// Wildcards vor den Hosts, damit neue Hosts darunter kein eigenes Zertifikat anfordern.
+	wcs, _, err := do[apigen.WildcardList](c.ListWildcards(ctx))
+	if err != nil {
+		return err
+	}
+	curWC := map[string]apigen.Wildcard{}
+	for _, wc := range wcs.Items {
+		curWC[wc.Name] = wc
+	}
+	wantWC := map[string]bool{}
+	for _, wc := range doc.Wildcards {
+		name := domain.NormalizeWildcard(wc.Name)
+		wantWC[name] = true
+		apex := wc.IncludeApex == nil || *wc.IncludeApex
+		cur, exists := curWC[name]
+		switch {
+		case !exists:
+			note("wildcard %s: anlegen", name)
+			if !dryRun {
+				if _, _, err := do[apigen.WildcardCreated](c.CreateWildcard(ctx, nil, apigen.WildcardInput{Name: name, IncludeApex: &apex})); err != nil {
+					return fmt.Errorf("wildcard %s: %w", name, err)
+				}
+			}
+		case cur.IncludeApex != apex:
+			return fmt.Errorf("wildcard %s: include_apex weicht ab und kann nicht geaendert werden (nrp wildcard remove, dann apply)", name)
+		default:
+			note("wildcard %s: unveraendert", name)
+		}
+	}
 	current, err := a.allHosts(ctx)
 	if err != nil {
 		return err
@@ -192,6 +230,17 @@ func (a *app) applyDoc(ctx context.Context, doc document, prune, dryRun bool) er
 				if _, _, err := readResp(c.DeleteHost(ctx, cur.Fqdn, &apigen.DeleteHostParams{KeepCert: &keep,
 					IfMatch: ptr(`"` + strconv.FormatInt(cur.Version, 10) + `"`)})); err != nil {
 					return fmt.Errorf("host %s: %w", cur.Fqdn, err)
+				}
+			}
+		}
+		for _, wc := range wcs.Items {
+			if wantWC[wc.Name] {
+				continue
+			}
+			note("wildcard %s: entfernen", wc.Name)
+			if !dryRun {
+				if _, _, err := readResp(c.DeleteWildcard(ctx, wc.Name, nil)); err != nil {
+					return fmt.Errorf("wildcard %s: %w", wc.Name, err)
 				}
 			}
 		}

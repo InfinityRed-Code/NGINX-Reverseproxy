@@ -211,7 +211,7 @@ func writeAtomic(path string, data []byte, mode os.FileMode) error {
 type snapshot struct {
 	settings domain.Settings
 	hosts    []dbq.Host
-	certs    map[string]dbq.Certificate
+	certs    store.CertState
 	sites    []dbq.Site
 }
 
@@ -231,13 +231,8 @@ func (r *Reconciler) snapshot(ctx context.Context) (snapshot, error) {
 			s.hosts = append(s.hosts, h)
 		}
 	}
-	certs, err := q.ListCertificates(ctx)
-	if err != nil {
+	if s.certs, err = store.LoadCertState(ctx, q); err != nil {
 		return s, err
-	}
-	s.certs = make(map[string]dbq.Certificate, len(certs))
-	for _, c := range certs {
-		s.certs[c.Fqdn] = c
 	}
 	s.sites, err = q.ListSites(ctx)
 	return s, err
@@ -252,57 +247,75 @@ func certFingerprint(chainPEM string) string {
 	return hex.EncodeToString(sum[:])
 }
 
+// hostCert ist das Zertifikat, das ein Host nutzt: Verzeichnis und Fingerprint.
+type hostCert struct {
+	dir string
+	fp  string
+}
+
 // materializeCerts schreibt Kette und Schluessel der genutzten Zertifikate nach
-// tmpfs und entfernt Verzeichnisse nicht mehr vorhandener Hosts.
-func (r *Reconciler) materializeCerts(s snapshot) (map[string]string, error) {
-	fps := map[string]string{}
+// tmpfs. Hosts unter einem Wildcard-Zertifikat teilen sich dessen Verzeichnis.
+func (r *Reconciler) materializeCerts(s snapshot) (map[string]hostCert, error) {
+	used := map[string]hostCert{}
 	dir := r.cfg.CertsDir()
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, err
 	}
+	written := map[string]string{} // Verzeichnis -> Fingerprint
 	for _, h := range s.hosts {
-		c, ok := s.certs[h.Fqdn]
+		c, ok := s.certs.For(h.Fqdn)
 		if !ok || store.ParseTime(c.NotAfter).Before(time.Now()) {
+			continue
+		}
+		name := domain.CertDirName(c.Fqdn)
+		if fp, ok := written[name]; ok {
+			used[h.Fqdn] = hostCert{dir: name, fp: fp}
 			continue
 		}
 		key, err := r.box.Open(c.KeyEnc)
 		if err != nil {
-			return nil, fmt.Errorf("Zertifikat %s: %w", h.Fqdn, err)
+			return nil, fmt.Errorf("Zertifikat %s: %w", c.Fqdn, err)
 		}
 		fp := certFingerprint(c.ChainPem)
 		if fp == "" {
-			return nil, fmt.Errorf("Zertifikat %s: Kette nicht lesbar", h.Fqdn)
+			return nil, fmt.Errorf("Zertifikat %s: Kette nicht lesbar", c.Fqdn)
 		}
-		marker := filepath.Join(dir, h.Fqdn, ".fingerprint")
+		marker := filepath.Join(dir, name, ".fingerprint")
 		if cur, err := os.ReadFile(marker); err != nil || string(cur) != fp {
-			if err := os.MkdirAll(filepath.Join(dir, h.Fqdn), 0o700); err != nil {
+			if err := os.MkdirAll(filepath.Join(dir, name), 0o700); err != nil {
 				return nil, err
 			}
-			if err := writeAtomic(filepath.Join(dir, h.Fqdn, "fullchain.pem"), []byte(c.ChainPem), 0o600); err != nil {
+			if err := writeAtomic(filepath.Join(dir, name, "fullchain.pem"), []byte(c.ChainPem), 0o600); err != nil {
 				return nil, err
 			}
-			if err := writeAtomic(filepath.Join(dir, h.Fqdn, "privkey.pem"), key, 0o600); err != nil {
+			if err := writeAtomic(filepath.Join(dir, name, "privkey.pem"), key, 0o600); err != nil {
 				return nil, err
 			}
 			if err := writeAtomic(marker, []byte(fp), 0o600); err != nil {
 				return nil, err
 			}
 		}
-		fps[h.Fqdn] = fp
+		written[name] = fp
+		used[h.Fqdn] = hostCert{dir: name, fp: fp}
 	}
-	return fps, nil
+	return used, nil
 }
 
-func (r *Reconciler) cleanupCerts(keep map[string]string) {
+// cleanupCerts entfernt Verzeichnisse, die kein Host mehr nutzt.
+func (r *Reconciler) cleanupCerts(used map[string]hostCert) {
+	keep := map[string]bool{}
+	for _, hc := range used {
+		keep[hc.dir] = true
+	}
 	entries, _ := os.ReadDir(r.cfg.CertsDir())
 	for _, e := range entries {
-		if _, ok := keep[e.Name()]; !ok && e.IsDir() {
+		if !keep[e.Name()] && e.IsDir() {
 			_ = os.RemoveAll(filepath.Join(r.cfg.CertsDir(), e.Name()))
 		}
 	}
 }
 
-func (r *Reconciler) renderInput(s snapshot, fps map[string]string) render.Input {
+func (r *Reconciler) renderInput(s snapshot, certs map[string]hostCert) render.Input {
 	in := render.Input{
 		WAFMode:      s.settings.WAFMode,
 		WAFOverrides: s.settings.WAFOverrides,
@@ -318,7 +331,8 @@ func (r *Reconciler) renderInput(s snapshot, fps map[string]string) render.Input
 		rh := render.Host{
 			FQDN: h.Fqdn, Scheme: h.UpstreamScheme, Address: h.UpstreamAddress, Port: int(h.UpstreamPort),
 			ExternalPort: int(h.ExternalPort), Websockets: h.Websockets != 0, WAF: h.Waf != 0,
-			ClientMaxBodySize: s.settings.ClientMaxBodySize, HSTS: s.settings.HSTS, CertFingerprint: fps[h.Fqdn],
+			ClientMaxBodySize: s.settings.ClientMaxBodySize, HSTS: s.settings.HSTS,
+			CertFingerprint: certs[h.Fqdn].fp, CertDir: certs[h.Fqdn].dir,
 		}
 		if h.ClientMaxBodySize != nil {
 			rh.ClientMaxBodySize = *h.ClientMaxBodySize
@@ -419,19 +433,19 @@ func (r *Reconciler) reconcile(ctx context.Context, force bool, depth int) (Resu
 		r.setState(&f, nil)
 	}
 
-	fps, err := r.materializeCerts(s)
+	used, err := r.materializeCerts(s)
 	if err != nil {
 		return Result{Generation: cur}, err
 	}
-	files, err := render.Render(r.renderInput(s, fps))
+	files, err := render.Render(r.renderInput(s, used))
 	if err != nil {
 		return Result{Generation: cur}, err
 	}
 	hash := render.Hash(files)
 	if cur != 0 && !force {
 		if b, err := os.ReadFile(filepath.Join(r.genDir(cur), ".sha256")); err == nil && string(b) == hash {
-			r.cleanupCerts(fps)
-			r.markActive(ctx, s, fps)
+			r.cleanupCerts(used)
+			r.markActive(ctx, s, used)
 			if wgErr == nil {
 				empty := ""
 				r.setState(nil, &empty)
@@ -502,8 +516,8 @@ func (r *Reconciler) reconcile(ctx context.Context, force bool, depth int) (Resu
 		return q.PruneGenerations(ctx, gen-200)
 	})
 	r.pruneDisk(gen)
-	r.cleanupCerts(fps)
-	r.markActive(ctx, s, fps)
+	r.cleanupCerts(used)
+	r.markActive(ctx, s, used)
 
 	msg := ""
 	if reloadErr != nil {
@@ -512,7 +526,7 @@ func (r *Reconciler) reconcile(ctx context.Context, force bool, depth int) (Resu
 		msg = wgErr.Error()
 	}
 	r.setState(nil, &msg)
-	r.log.Info("Generation angewendet", "generation", gen, "reloaded", reloaded, "hosts", len(fps))
+	r.log.Info("Generation angewendet", "generation", gen, "reloaded", reloaded, "hosts", len(used))
 	return Result{Generation: gen, Changed: true, Reloaded: reloaded, Error: msg}, reloadErr
 }
 
@@ -546,9 +560,9 @@ func (r *Reconciler) rejected(ctx context.Context, gen int64, hash, output strin
 }
 
 // markActive setzt Hosts mit ausgeliefertem Zertifikat auf active.
-func (r *Reconciler) markActive(ctx context.Context, s snapshot, fps map[string]string) {
+func (r *Reconciler) markActive(ctx context.Context, s snapshot, used map[string]hostCert) {
 	for _, h := range s.hosts {
-		if _, ok := fps[h.Fqdn]; ok && h.Status != domain.HostActive {
+		if _, ok := used[h.Fqdn]; ok && h.Status != domain.HostActive {
 			_ = r.store.Write(ctx, func(q *dbq.Queries) error {
 				return q.SetHostStatus(ctx, dbq.SetHostStatusParams{Status: domain.HostActive, Fqdn: h.Fqdn})
 			})
